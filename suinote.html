@@ -1,0 +1,1940 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- 外部との通信を一切許可しない。スクリプトとスタイルはこのファイル内のものだけ
+     （例外は、同じフォルダに置いた自己テスト suinote.test.js を #selftest で読み込むときだけ）。
+     サーバーに置いてアプリとして使う場合（PWA）に限り、同じ場所にある設定（manifest）、アイコン、
+     オフライン用の控えを作るスクリプト（sw.js）を読み込む。ファイルを直接開いたときは、どれも使わない -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; manifest-src 'self'; img-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+<title>推敲ノート</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#1b1a18" media="(prefers-color-scheme:dark)">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<style>
+:root{
+  color-scheme:light dark;
+  --paper:#f6f3ec; --surface:#fffdf8; --ink:#24211c; --sub:#6f685c; --line:#ddd6c8; --hover:rgba(0,0,0,.05);
+  --edge:#8a8375;   /* 入力欄の枠。欄の場所が分かるよう、地との明るさの比を 3:1 以上にする（--line は仕切り線とボタン用） */
+  --accent:#2c4a7a; --accent-ink:#fff;
+  --del:#a8321f; --del-bg:rgba(190,60,40,.13);
+  --ins:#1c6a48; --ins-bg:rgba(40,130,90,.16);
+  --mark-on:rgba(240,140,30,.6);   /* 選択中のコメントの印。::highlight(sn-on) と同じ色にしておく */
+  --ui:"Yu Gothic UI","Meiryo UI","Hiragino Sans",sans-serif;
+  --mincho:"BIZ UDPMincho","Yu Mincho","Hiragino Mincho ProN",serif;
+  --gothic:"BIZ UDPGothic","Yu Gothic","Hiragino Sans",sans-serif;
+  --body:var(--mincho); --q:var(--mincho);   /* --q は右の欄の引用の書体（縦書きでも字間を変えない） */
+  --aside:clamp(260px,27vw,370px);
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#1b1a18; --surface:#242321; --ink:#e7e2d8; --sub:#9c9588; --line:#3b3934; --hover:rgba(255,255,255,.07);
+  --edge:#7d7971;
+  --accent:#8fb0e6; --accent-ink:#14213a;
+  --del:#f0907e; --del-bg:rgba(240,110,90,.17);
+  --ins:#7fd0a6; --ins-bg:rgba(90,200,150,.16);
+  --mark-on:rgba(240,150,40,.5);
+}}
+html[data-font=gothic]{--body:var(--gothic);--q:var(--gothic)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-rows:auto 1fr auto;background:var(--paper);color:var(--ink);font:14px/1.6 var(--ui);overflow:hidden}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:4px 11px;white-space:nowrap}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.ghost{border-color:transparent;background:none;padding:2px 7px;color:var(--sub)}
+/* マウスを乗せたときの色。タッチ操作では、触れたあとに色が残ってしまうので付けない */
+@media (hover:hover){
+  button:hover{background:var(--hover)}
+  button.primary:hover{filter:brightness(1.1)}
+  button.ghost:hover{color:var(--ink);background:var(--hover)}
+  body.noside #sideOpen:hover{color:var(--ink);background:var(--hover)}
+}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+select,input[type=text]{border:1px solid var(--edge);background:var(--surface);border-radius:6px;padding:4px 8px;min-width:0}
+
+header.bar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-family:var(--mincho);font-size:17px;font-weight:700;letter-spacing:.12em;margin-right:6px}
+.fname{color:var(--sub);max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#saveState{font-size:12.5px;color:var(--sub);white-space:nowrap}
+#saveState.dirty{color:var(--del)}
+.sp{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:none;padding:4px 14px}
+/* 「いま選ばれている」は淡い地色と太字で示す。濃い塗りは、主となる操作のボタンだけに使う */
+.seg button[aria-pressed=true],#bSplit[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 16%,var(--surface));color:var(--ink);font-weight:600}
+.seg button[aria-pressed=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 70%,var(--surface))}   /* 地色だけでは差が小さいので、枠でも示す */
+.seg button:focus-visible{outline-offset:-2px}   /* 枠の外に出すと .seg の角丸で切れて見えなくなる */
+.seg.sm button{padding:2px 9px}
+
+main{display:grid;grid-template-columns:minmax(0,1fr) var(--aside,370px);grid-template-rows:minmax(0,1fr);min-height:0}   /* 中身が多くても、下の表示欄にはみ出させない */
+/* 分割表示：これまで書いたところを見返しながら続きを書く想定で、読む順に「参照 → 執筆」と並べる。
+   横書きは上下（上が参照、下が執筆）、縦書きは左右（右が参照、左が執筆） */
+#refPane{display:none}
+body.split #refPane{display:block;grid-column:1;grid-row:1;border-bottom:1px solid var(--line)}
+body.split main{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+body.split aside{grid-column:2;grid-row:1 / span 2}
+body.split #editPane{grid-column:1;grid-row:2}
+html[data-vert] body.split main{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) minmax(0,1fr) var(--aside,370px)}
+html[data-vert] body.split aside{grid-column:3;grid-row:1}
+html[data-vert] body.split #editPane{grid-column:1;grid-row:1}
+html[data-vert] body.split #refPane{grid-column:2;grid-row:1;border-bottom:0;border-left:1px solid var(--line)}
+/* 縦書きでも、画面の高さに余裕があれば上下に並べる（data-vstack は fitVert が付ける）。参照側は上端にボタンの分だけ空ける */
+html[data-vert][data-vstack] body.split main{grid-template-columns:minmax(0,1fr) var(--aside,370px);grid-template-rows:calc(50% + 15px) minmax(0,1fr)}
+html[data-vert][data-vstack] body.split aside{grid-column:2;grid-row:1 / span 2}
+html[data-vert][data-vstack] body.split #editPane{grid-column:1;grid-row:2}
+html[data-vert][data-vstack] body.split #refPane{grid-column:1;grid-row:1;border-left:0;border-bottom:1px solid var(--line)}
+html[data-vert][data-vstack] #ref{inset:30px 0 0 0}
+html[data-vert][data-vstack] #refBar{top:3px}
+/* 参照側は、執筆側と見分けられるよう少しだけ机の色に寄せる */
+#ref{--refbg:color-mix(in srgb,var(--paper) 45%,var(--surface));background:var(--refbg);color:var(--ink);cursor:text;outline:none}
+#ref:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+html[data-vert] #ref{background:var(--strips),var(--refbg)}
+#refBar{position:absolute;top:6px;right:24px;z-index:2;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);
+  background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:2px 4px 2px 10px}
+#refBar button{font-size:12px;padding:2px 8px;white-space:nowrap}
+#refBar .seg{flex:none}
+#bSplit[aria-pressed=true]{border-color:var(--accent)}
+.pane{min-height:0;min-width:0;position:relative}
+#editPane,#refPane{container-type:size}   /* 下の余白を「枠の高さの半分」にするため（分割しても枠からはみ出さない） */
+.layer{position:absolute;inset:0;margin:0;border:0;padding:36px max(28px,calc((100% - 41em)/2)) 50cqh;
+  font:var(--fs,17px)/2.05 var(--body);letter-spacing:.03em;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;line-break:strict;
+  overflow-y:scroll;tab-size:4}
+/* 原稿の欄のスクロールバーは、いつも見える形にする（使わないあいだ消える種類だと、縦書きで横に動かす手がかりがなくなるため） */
+.layer::-webkit-scrollbar,#pv::-webkit-scrollbar,#diffBody::-webkit-scrollbar,.list::-webkit-scrollbar{width:14px;height:14px}
+.layer::-webkit-scrollbar-track,#pv::-webkit-scrollbar-track,#diffBody::-webkit-scrollbar-track,.list::-webkit-scrollbar-track{background:var(--hover)}
+.layer::-webkit-scrollbar-thumb,#pv::-webkit-scrollbar-thumb,#diffBody::-webkit-scrollbar-thumb,.list::-webkit-scrollbar-thumb{background:var(--sub) content-box;border:3px solid transparent;border-radius:7px}
+/* 本文が長くても、つまみは一定の長さより短くしない（小さくなって、見つけにくく、つかみにくくなるのを防ぐ） */
+.layer::-webkit-scrollbar-thumb:vertical,#pv::-webkit-scrollbar-thumb:vertical,#diffBody::-webkit-scrollbar-thumb:vertical,.list::-webkit-scrollbar-thumb:vertical{min-height:72px}
+.layer::-webkit-scrollbar-thumb:horizontal,#pv::-webkit-scrollbar-thumb:horizontal,#diffBody::-webkit-scrollbar-thumb:horizontal{min-width:72px}
+.layer::-webkit-scrollbar-corner,#pv::-webkit-scrollbar-corner,#diffBody::-webkit-scrollbar-corner{background:none}
+/* 縦書き：1 行 20 字・20 行で 1 枚。字の大きさ(--vfs)・行送り(--vlh)・区切り幅(--pg)は fitVert() が整数 px で決める。
+   全角が必ず 1 マスになるよう、プロポーショナルでない書体を使う（半角は 2 字で 1 マス）。 */
+html[data-vert]{--body:"BIZ UDMincho","Yu Mincho","MS Mincho","Hiragino Mincho ProN",serif;
+  --sheetH:calc(var(--vfs) * 20.4 + 48px + var(--sb,17px));
+  /* 20 行ごとの区切り：行間の中に机の色の帯を描く */
+  --strips:linear-gradient(to left,transparent calc(100% - var(--pg)),var(--paper) calc(100% - var(--pg))) right calc(24px + var(--pg) / 2) top / calc(var(--vlh) * 20) 100% repeat-x local}
+html[data-vert][data-font=gothic]{--body:"BIZ UDGothic","Yu Gothic","MS Gothic","Hiragino Sans",sans-serif}
+html[data-vert] .layer,html[data-vert] #diffBody,html[data-vert] #pv{writing-mode:vertical-rl;padding:24px;
+  font-size:var(--vfs);line-height:var(--vlh);letter-spacing:0;font-kerning:none;overflow-x:scroll;overflow-y:hidden;
+  max-height:100%}   /* 枠より高くしない（下端のスクロールバーが枠の外に出て、操作できなくなるのを防ぐ） */
+/* 入力欄は禁則なし（line-break:anywhere）で、どの行も必ず 20 字にする。句読点が行頭に来ることがある。
+   句読点・閉じ括弧のぶら下げは入力欄ではできないので、正確な組みはプレビュー（genko）で行う。 */
+html[data-vert] .layer{inset:0;margin:auto;width:100%;height:var(--sheetH);line-break:anywhere}   /* 幅は表示領域いっぱい。高さは 20 字分 */
+html[data-vert] #backdrop,html[data-vert] #ref,html[data-vert] #diffBody{box-shadow:0 0 0 1px var(--line),0 6px 24px rgba(0,0,0,.06)}
+html[data-vert] #ta{background:var(--strips)}
+/* 原稿用紙プレビュー：20 行ごとに 1 枚の用紙。行は自前で折り返し、ぶら下げた文字は 20 字目の下にはみ出させる */
+html[data-vert] #pv{width:100%;height:calc(var(--vfs) * 21.5 + 50px + var(--sb,17px));place-self:center;padding:8px 24px;white-space:nowrap;counter-reset:gp}
+.gp{position:relative;box-sizing:content-box;inline-size:calc(var(--vfs) * 20);padding-block:20px;padding-inline:16px calc(16px + var(--vfs) * 1.5);margin-block-end:28px;
+  background:var(--surface);box-shadow:0 0 0 1px var(--line),0 4px 16px rgba(0,0,0,.06)}
+.gp::after{counter-increment:gp;content:counter(gp);position:absolute;inset-block-end:5px;inset-inline-end:4px;writing-mode:horizontal-tb;font:11px var(--ui);color:var(--sub)}
+.gl{block-size:var(--vlh);white-space:nowrap}
+#pvBar{font-size:13px}
+html:not([data-vert]) #pvBar{display:none}
+#hangSet{width:11em;font-family:var(--mincho);letter-spacing:.15em}
+html[data-vert] #diffBody{background:var(--surface);width:100%;height:var(--sheetH);place-self:center}
+html[data-vert] #diffBody.side{height:100%;padding:24px}
+html[data-vert] #diffPane{background:var(--paper)}
+#backdrop{color:transparent;pointer-events:none;background:var(--surface)}
+::highlight(sn-cm){background-color:rgba(238,186,48,.4)}
+::highlight(sn-on){background-color:rgba(240,140,30,.6)}
+::highlight(sn-pend){background-color:rgba(44,74,122,.22)}
+@media (prefers-color-scheme:dark){
+  ::highlight(sn-cm){background-color:rgba(238,186,48,.28)}
+  ::highlight(sn-on){background-color:rgba(240,150,40,.5)}
+  ::highlight(sn-pend){background-color:rgba(143,176,230,.25)}
+}
+#ta{background:transparent;color:var(--ink);resize:none;outline:none;caret-color:var(--accent)}
+#ta::placeholder{color:var(--sub);opacity:1}
+
+#diffPane{display:none;grid-template-rows:auto 1fr;background:var(--surface)}
+body.diff #diffPane{display:grid}
+body.diff #editPane{display:none}
+.dbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--paper)}
+.dbar select{max-width:18ch}
+.dnav{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}   /* 集計と移動のボタンは、折り返すときも 1 組のまま */
+.cut{font:12px var(--ui);color:var(--sub);margin-block-end:8px}
+.dbar label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.stat{font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat .a{color:var(--ins)} .stat .d{color:var(--del)}
+#diffBody,#pv{overflow-y:auto;min-height:0;min-width:0;padding:28px max(28px,calc((100% - 41em)/2)) 40vh;font:var(--fs,17px)/2.05 var(--body);letter-spacing:.03em}
+#diffBody.side{padding-inline:24px}
+#prevPane{display:none;background:var(--surface);grid-template-rows:auto minmax(0,1fr)}
+#pv{grid-row:2}
+/* お知らせの行（外部での更新、保存の失敗、復元など）。見落とすと原稿を失いかねないものは、枠と地色で目立たせる（.warn） */
+.note{flex-basis:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.note[hidden]{display:none}
+.note.warn{border-color:var(--del);background:var(--del-bg)}
+.note.warn button.ghost{color:var(--ink)}
+#extHint{flex-basis:100%;font-size:12.5px}
+#extHint:empty{display:none}
+#extChip{color:var(--del);border-color:var(--del)}
+.note b{font-weight:600}
+#noteBtns{display:contents}
+html[data-vert] #prevPane{background:var(--paper)}
+body.prev #prevPane{display:grid}
+body.prev #editPane{display:none}
+#pv>div{white-space:pre-wrap;overflow-wrap:break-word;line-break:strict}
+rt{font-size:.5em;letter-spacing:0;font-family:var(--body);user-select:none}
+.row,.cell{white-space:pre-wrap;overflow-wrap:break-word;line-break:strict;min-block-size:1lh}
+.row{padding-inline-start:12px;border-inline-start:3px solid transparent}
+.row.chg{border-inline-start-color:var(--accent)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;border-inline-start:3px solid transparent;padding-inline-start:12px}
+.row2.chg{border-inline-start-color:var(--accent)}
+.colhead{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;padding-inline-start:15px;font:12px var(--ui);color:var(--sub);margin-block-end:8px}
+del{color:var(--del);background:var(--del-bg);text-decoration:line-through;text-decoration-thickness:max(1.5px,.08em);border-radius:2px}
+ins{color:var(--ins);background:var(--ins-bg);text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;border-radius:2px}
+del.cur,ins.cur{outline:2px solid var(--accent);outline-offset:1px}
+.nl{font-family:var(--ui);font-size:.8em;text-decoration:none;display:inline-block;padding:0 2px}
+.gap{display:block;inline-size:100%;margin-block:8px;margin-inline:0;border:0;border-block:1px dashed var(--line);border-radius:0;background:none;color:var(--sub);font:12px var(--ui);padding:5px}
+.empty{color:var(--sub);font:14px/1.9 var(--ui);padding:40px 0;text-align:center}
+
+aside{border-left:1px solid var(--line);display:grid;grid-template:auto minmax(0,1fr) / minmax(0,1fr);min-height:0;min-width:0;background:var(--paper)}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:0;background:none;padding:9px;color:var(--sub);border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.tabs #sideClose{flex:0 0 auto;padding:9px 12px;font-size:12.5px}
+/* 右の欄は畳める。畳むと細い帯だけが残り、原稿を広く使える */
+#sideOpen{display:none}
+body.noside{--aside:34px}
+body.noside aside{display:block}
+body.noside aside>:not(#sideOpen){display:none}
+body.noside #sideOpen{display:block;width:100%;height:100%;border:0;border-radius:0;background:none;color:var(--sub);writing-mode:vertical-rl;text-align:start;padding:14px 0;letter-spacing:.1em;font-size:12.5px}
+body.noside #sideOpen:focus-visible{outline-offset:-2px}
+.tabpane{display:none;grid-template:auto minmax(0,1fr) / minmax(0,1fr);min-height:0}
+.tabpane.show{display:grid}
+.tools{padding:10px 12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
+.list{overflow-y:auto;overflow-x:hidden;padding:10px 12px 60px;display:flex;flex-direction:column;gap:8px}
+.list h3{font-size:12px;color:var(--sub);font-weight:600;margin:8px 0 0;letter-spacing:.08em}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:13.5px}
+.card.cm{cursor:pointer}
+.card.cm:focus-visible{outline-offset:-1px}
+.card.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.card.done{background:none}
+.card.done .tx{color:var(--sub)}
+.card .q{font-family:var(--q);color:var(--sub);border-left:3px solid var(--mark-on);padding-left:8px;margin-bottom:5px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px}
+.card .q.lost{text-decoration:line-through;border-left-color:var(--line)}
+.card .tx{white-space:pre-wrap;overflow-wrap:anywhere}
+.card .meta{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:2px;color:var(--sub);font-size:12px;margin-top:5px}
+.card .meta button{padding:3px 8px}
+/* 取り消せない「削除」は、隣の操作から離し、触れたときに色で区別する */
+.card .meta [data-act=del]{margin-inline-start:8px}
+.card .meta [data-act=del]:is(:hover,:focus-visible){color:var(--del)}
+.card .meta .sp{flex:1}
+.tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:0 8px;color:var(--sub);margin-right:4px}
+.vhead{display:flex;align-items:baseline;gap:8px}
+.vno{font-weight:700;font-variant-numeric:tabular-nums}
+.vlabel{flex:1;overflow-wrap:anywhere}
+.vhead button{font-size:12px;align-self:center}
+#composer{display:none;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surface)}
+#composer.show{display:block}
+#composer .q{font-family:var(--q);font-size:13px;color:var(--sub);border-left:3px solid var(--accent);padding-left:8px;margin-bottom:6px;max-height:4.8em;overflow:hidden}
+#composer textarea{width:100%;min-height:76px;border:1px solid var(--edge);border-radius:6px;background:var(--paper);padding:6px 8px;resize:vertical}
+#composer .row3{display:flex;gap:6px;justify-content:flex-end;margin-top:6px;align-items:center}
+#composer .hint{flex:1;color:var(--sub);font-size:12px}
+
+footer.status{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:center;padding:4px 14px;border-top:1px solid var(--line);color:var(--sub);font-size:12.5px;font-variant-numeric:tabular-nums}
+footer.status>*{white-space:nowrap}
+#sCm{max-width:34ch;overflow:hidden;text-overflow:ellipsis}
+#toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:8px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:80vw;z-index:9}
+#toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){#toast{transition:none}}
+
+/* ============ タッチ操作の端末（Android のスマートフォン・タブレットなど）============
+   ここから下は、指で操作する端末だけに効く。マウスで使う PC の表示は変えない */
+#bMenu,#mBar,#menu,#sbar,#rbar{display:none}
+@media (pointer:coarse){
+  /* 指で押せる大きさにする */
+  button,select,input[type=text]{min-height:44px}
+  button.ghost,.seg.sm button,.card .meta button,#refBar button{min-height:40px;padding-inline:10px}
+  input[type=checkbox]{width:20px;height:20px}
+  button:active{opacity:.6}
+  /* 原稿のスクロールバーは自前のもの（#sbar。分割表示の参照側は #rbar）に替える。Android のブラウザは、バーをスクロール中しか出さず、つかんで動かすこともできないため。
+     つかむ範囲は幅 28px、見える棒は 6px */
+  #ta::-webkit-scrollbar,#backdrop::-webkit-scrollbar,#ref::-webkit-scrollbar,#pv::-webkit-scrollbar,#diffBody::-webkit-scrollbar{display:none}
+  .list::-webkit-scrollbar{width:6px;height:6px}
+  .list::-webkit-scrollbar-thumb{border-width:1px}
+  #sbar,#rbar{display:block;position:fixed;z-index:5;touch-action:none}
+  #sbar[hidden],#rbar[hidden]{display:none}
+  #sbar::after,#rbar::after{content:"";position:absolute;inset:2px 3px 2px auto;width:6px;border-radius:3px;background:var(--sub)}
+  #sbar.v::after,#rbar.v::after{inset:auto 2px 3px 2px;width:auto;height:6px}
+  #sbar:active::after,#rbar:active::after{background:var(--ink)}
+}
+/* 画面が狭いとき（スマートフォン）。条件は JS の narrow と同じにしておく。
+   上の帯：表示の切り替え・保存・メニュー ／ 下の帯：書きながら使う操作（キーボードのすぐ上に来る）
+   コメントと版の欄は、画面全体を覆う形で開く。たまに使う操作は「メニュー」にまとめる（place() が移す） */
+@media (pointer:coarse) and (max-width:719px),(pointer:coarse) and (max-height:480px) and (max-width:959px){
+  body,body.noside{--aside:0px}
+  header.bar{padding:4px 8px;gap:6px}
+  .brand,#bRuby,#bSnap,header.bar>.sp{display:none}
+  header.bar>.seg{order:-1;margin-inline-end:auto}
+  header.bar>.seg button{padding-inline:10px}
+  #bMenu{display:block}
+  /* 保存の状態は、保存ボタンそのものに出す（文での表示はメニューの中） */
+  body.dirty #bSave{color:var(--del);border-color:var(--del)}
+  body.dirty #bSave::before{content:"● "}
+  aside{position:fixed;inset:0;z-index:6;border:0}
+  body.noside aside{display:none}
+  .layer{padding:18px 16px 50cqh}
+  #diffBody,#pv{padding:18px 16px 40vh}
+  .dbar{padding:4px 8px;gap:6px}
+  .dbar>.sp{display:none}
+  .dbar select{flex:1 1 calc(50% - 30px);max-width:none}   /* 比較元・入れ替え・比較先で 1 行 */
+  .row2,.colhead{gap:0 12px}
+  footer.status{padding:2px 8px 4px;gap:0 10px}
+  footer.status>.sp{display:none}
+  #mBar{display:flex;flex-basis:100%;order:9;gap:6px;align-items:center}
+  #mBar button{padding-inline:8px}
+  #sCm{max-width:100%}
+  #toast{bottom:84px}
+  #refBar .ro{display:none}   /* 幅が足りないので、札は「参照用」だけにする */
+  html:not([data-vert]) #ref{padding-top:56px}   /* 「参照用」の札が 1 行目に重ならないように */
+  body.more::after{content:"";position:fixed;inset:0;z-index:7;background:rgba(0,0,0,.3)}   /* メニューの外側。押すと閉じる */
+  body.more #menu{display:block;position:fixed;inset:auto 0 0;z-index:8;max-height:85%;overflow-y:auto;padding:4px 14px 16px;
+    background:var(--surface);border-top:1px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.18)}
+  #menu:focus{outline:none}
+  .mhead{display:flex;align-items:center;font-weight:600}
+  #menuBody{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  #menuBody .fname{max-width:none;flex-basis:100%;color:var(--ink)}
+  #menuBody #saveState{flex-basis:100%;margin-top:-8px}
+  #menuBody #bDemo{order:1}
+  #menuBody #bSplit,#menuBody .seg{order:2}
+  #menuBody #bTop,#menuBody #bEnd{order:4;border-color:var(--line)}
+  #fsBox{order:3;flex-basis:100%}
+}
+/* キーボードを出しているあいだなど、高さが足りないときは、字数などの表示を畳んで原稿を広くする */
+@media (pointer:coarse) and (max-height:440px) and (max-width:959px){footer.status>:not(#mBar){display:none}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <span class="brand">推敲ノート</span>
+  <span class="fname" id="fname" data-m></span>
+  <span id="saveState" aria-live="polite" data-m></span>
+  <button id="extChip" class="ghost" hidden title="ほかのアプリによる更新の案内をもう一度表示します">ファイルが更新されています</button>
+  <button id="bNew" data-m>新規</button>
+  <button id="bOpen" data-m>開く</button>
+  <button id="bSave" title="Ctrl+S">保存</button>
+  <button id="bSaveAs" data-m>別名で保存</button>
+  <button id="bRuby" title="選択した語にルビを振る：｜語《よみ》（Alt+R）">ルビ</button>
+  <span class="sp"></span>
+  <button id="bSnap" class="primary" title="メモ欄へ移ります。Enter で、現在の本文を版として記録し、ファイルにも保存します（Ctrl+Alt+V）">版を記録…</button>
+  <button id="bSplit" data-m aria-pressed="false" title="画面を分けて、別の箇所を見ながら書く">分割表示</button>
+  <span class="seg" role="group" aria-label="表示">
+    <button id="vEdit" aria-pressed="true" title="Ctrl+Alt+1">執筆</button>
+    <button id="vPrev" aria-pressed="false" title="ルビを組んだ状態で読む（Ctrl+Alt+2）">プレビュー</button>
+    <button id="vDiff" aria-pressed="false" title="Ctrl+Alt+3">差分</button>
+  </span>
+  <button id="bMenu" aria-expanded="false" aria-controls="menu">メニュー</button>
+  <div id="resume" class="note" role="status" hidden><span>前回のファイル「<b id="resumeName"></b>」</span> <button id="resumeOpen" class="primary">続きを開く</button> <button id="resumeNo" class="ghost">閉じる</button></div>
+  <div id="ext" class="note warn" role="alert" hidden><span>「<b id="extName"></b>」がほかのアプリで更新されました<span id="extWhat"></span></span> <button id="extDiff">差分を見る</button> <button id="extLoad">読み込み直す</button> <button id="extKeepLoad" title="編集中の本文を版として記録してから、ファイル上の内容を読み込みます">手元を版に残して読み込み直す</button> <button id="extKeep" title="ファイル上の本文を版として残し、ファイル上で増えたコメントと版を取り込んでから、編集中の内容で上書きします">手元の内容で上書き保存</button> <button id="extNo" class="ghost" title="案内だけを閉じます。保存するときにもう一度確かめます">閉じる</button><span id="extHint"></span></div>
+  <div id="note" class="note" role="alert" hidden><span id="noteText"></span><span id="noteBtns"></span><button id="noteNo" class="ghost">閉じる</button></div>
+</header>
+
+<main>
+  <section class="pane" id="editPane">
+    <!-- 下敷き：コメントの印を描くための、本文の透明な写し。inert で、ブラウザのページ内検索に二重に当たらないようにする -->
+    <div id="backdrop" class="layer" aria-hidden="true" inert></div>
+    <textarea id="ta" class="layer" spellcheck="false" aria-label="本文" placeholder="ここに本文を書きます。
+
+・「版を記録」で現在の本文を版として残し、「差分」で版どうしの違いを文字単位で確認できます。
+・本文を範囲選択して「選択箇所にコメント」（Ctrl+Alt+M）で、その箇所にコメントを残せます。
+・「保存」（Ctrl+S）で、本文・コメント・版を 1 つの .md / .txt ファイルにまとめて保存します。"></textarea>
+  </section>
+
+  <section class="pane" id="refPane">
+    <div id="ref" class="layer" tabindex="0" aria-label="参照用の表示（読み取り専用）"></div>
+    <div id="refBar"><span>参照用<span class="ro">（読み取り専用）</span></span><span class="seg sm" role="group" aria-label="参照側の組み方"><button id="rRaw" aria-pressed="true" title="執筆側と同じ組みで表示します">原文</button><button id="rFin" aria-pressed="false" title="プレビューと同じ組みで表示します（ルビを振り、縦書きでは句読点をぶら下げます）">仕上がり</button></span><button id="refSwap" title="参照側で見ている箇所を執筆側に、執筆側の箇所を参照側に表示します">⇄ 執筆側と入れ替え</button></div>
+  </section>
+
+  <section class="pane" id="prevPane">
+    <div class="dbar" id="pvBar">
+      <span>原稿用紙の組み（20字×20行）</span>
+      <label title="この文字が行頭に来るときは、前の行の 20 字目の下に収めます（ぶら下げ）。空にすると、ぶら下げをしません。">ぶら下げる文字 <input type="text" id="hangSet" maxlength="30"></label>
+      <button class="ghost" id="hangReset">既定に戻す</button>
+      <span class="sp"></span><span id="pvInfo" class="stat"></span>
+    </div>
+    <div id="pv"></div>
+  </section>
+
+  <section class="pane" id="diffPane">
+    <div class="dbar">
+      <select id="dFrom" aria-label="比較元"></select>
+      <button id="dSwap" class="ghost" title="比較元と比較先を入れ替え" aria-label="比較元と比較先を入れ替え">⇄</button>
+      <select id="dTo" aria-label="比較先"></select>
+      <span class="seg" role="group" aria-label="差分の表示形式">
+        <button id="mInline" aria-pressed="true">文中に</button>
+        <button id="mSide" aria-pressed="false">並べて</button>
+      </span>
+      <label><input type="checkbox" id="dOnly" checked>変更箇所のみ</label>
+      <span class="sp"></span>
+      <span class="dnav">
+        <span class="stat" id="dStat" aria-live="polite"></span>
+        <button id="dPrev" title="前の変更（Alt+↑）" aria-label="前の変更">↑</button>
+        <button id="dNext" title="次の変更（Alt+↓）" aria-label="次の変更">↓</button>
+        <button id="dEdit" hidden title="いま見ている変更を、執筆画面の同じ場所で開きます（Alt+Enter。変更をダブルクリックしても開けます）">執筆で開く</button>
+      </span>
+    </div>
+    <div id="diffBody"></div>
+  </section>
+
+  <aside aria-label="コメントと版">
+    <div class="tabs">
+      <div role="tablist" aria-label="コメントと版" style="display:contents">
+        <button role="tab" id="tC" aria-selected="true" aria-controls="pC">コメント</button>
+        <button role="tab" id="tV" aria-selected="false" aria-controls="pV" tabindex="-1">版</button>
+      </div>
+      <button id="sideClose" title="この欄を畳んで、原稿を広く使います（Ctrl+Alt+B）">畳む</button>
+    </div>
+    <div>
+      <div class="tabpane show" id="pC" role="tabpanel" aria-labelledby="tC" style="height:100%">
+        <div>
+          <div class="tools">
+            <button id="cAddSel" title="Ctrl+Alt+M">＋ 選択箇所にコメント</button>
+            <button id="cAddAll">＋ 全体コメント</button>
+            <select id="cFilter" aria-label="表示するコメント">
+              <option value="open">未解決のみ</option><option value="all">すべて</option><option value="done">解決済み</option>
+            </select>
+          </div>
+          <div id="composer">
+            <div class="q" id="cq"></div>
+            <textarea id="ctext" aria-label="コメント" placeholder="コメントを入力"></textarea>
+            <div class="row3"><span class="hint">Ctrl+Enter で確定</span><button id="cCancel">キャンセル</button><button id="cOk" class="primary">追加</button></div>
+          </div>
+        </div>
+        <div class="list" id="cList"></div>
+      </div>
+      <div class="tabpane" id="pV" role="tabpanel" aria-labelledby="tV" style="height:100%">
+        <div class="tools">
+          <input type="text" id="vLabel" aria-label="版のメモ" placeholder="版のメモ（省略可）。Enter で記録" style="flex:1" maxlength="80">
+          <button id="vAdd">記録</button>
+        </div>
+        <div class="list" id="vList"></div>
+      </div>
+    </div>
+    <button id="sideOpen" title="コメントと版の欄を開きます（Ctrl+Alt+B）"></button>
+  </aside>
+</main>
+
+<footer class="status">
+  <span id="sChars"></span><span id="sSel"></span><span id="sPages"></span><span id="sDelta" class="stat"></span>
+  <button class="ghost" id="sCm" hidden></button>
+  <span class="sp" style="flex:1"></span>
+  <button class="ghost" id="bTop" data-m title="本文の冒頭へ（執筆中は Ctrl+Home でも）">冒頭へ</button><button class="ghost" id="bEnd" data-m title="本文の末尾へ（執筆中は Ctrl+End でも）">末尾へ</button>
+  <span id="fsBox" data-m title="原稿の文字の大きさ（原稿の上で Ctrl+ホイールでも変えられます）">文字
+    <button class="ghost" id="fsDown" aria-label="文字を小さく">−</button><button class="ghost" id="fsNow" title="既定の大きさに戻す"></button><button class="ghost" id="fsUp" aria-label="文字を大きく">＋</button></span>
+  <button class="ghost" id="bDemo" data-m>サンプル</button>
+  <span class="seg sm" data-m role="group" aria-label="書く向き"><button id="bHorz">横書き</button><button id="bVert">縦書き</button></span>
+  <span class="seg sm" data-m role="group" aria-label="書体"><button id="bMin">明朝</button><button id="bGoth">ゴシック</button></span>
+  <!-- スマートフォン用：書きながら使う操作（上の帯のボタンと同じ働き）と、コメント・版の欄を開くボタン -->
+  <span id="mBar"><button id="tRuby">ルビ</button><button id="tCm">＋コメント</button><button id="tSnap" class="primary">版を記録</button><span class="sp"></span><button id="tList">コメントと版</button></span>
+</footer>
+<!-- スマートフォン用のメニュー。中身は、上と下の帯から place() が移してくる -->
+<div id="menu" role="dialog" aria-modal="true" aria-label="メニュー" tabindex="-1"><div class="mhead"><span>メニュー</span><span class="sp"></span><button id="menuNo" class="ghost">閉じる</button></div><div id="menuBody"></div></div>
+<div id="toast" role="status"></div>
+<div id="sbar" hidden aria-hidden="true"></div><div id="rbar" hidden aria-hidden="true"></div>
+
+<script>
+'use strict';
+/* ============ 小道具 ============ */
+const $ = s => document.querySelector(s);
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* 表示の設定（縦書き・書体・ぶら下げる文字）をこのブラウザに覚えておく。値を省くと読み出し */
+const pref = (k, v) => { try { return v === undefined ? localStorage.getItem('suinote.' + k) : localStorage.setItem('suinote.' + k, v); } catch (e) { return null; } };
+/* タッチ操作の端末かどうか（coarse）と、そのうち画面が狭いスマートフォンかどうか（narrow）。条件は CSS と同じ */
+const coarse = matchMedia('(pointer:coarse)');
+const narrow = matchMedia('(pointer:coarse) and (max-width:719px),(pointer:coarse) and (max-height:480px) and (max-width:959px)');
+function commonEnds(a, b) {   // 2 つの文字列で、先頭から同じ長さ p と、末尾から同じ長さ s
+  const lim = Math.min(a.length, b.length);
+  let p = 0; while (p < lim && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+  let s = 0; while (s < lim - p && a.charCodeAt(a.length - 1 - s) === b.charCodeAt(b.length - 1 - s)) s++;
+  return [p, s];
+}
+const count = s => { let n = s.length; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 10 || (c >= 0xD800 && c <= 0xDBFF)) n--; } return n; };  // 改行を除く文字数
+const cpLen = s => { let n = s.length; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c >= 0xD800 && c <= 0xDBFF) n--; } return n; };
+const nf = n => n.toLocaleString('ja-JP');
+const pad = n => String(n).padStart(2, '0');
+function isoNow() {
+  const d = new Date(), o = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    + (o >= 0 ? '+' : '-') + pad(Math.floor(Math.abs(o)/60)) + ':' + pad(Math.abs(o)%60);
+}
+const fmtDate = iso => (iso || '').slice(0, 16).replace('T', ' ');
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), Math.min(8000, 2600 + 70 * msg.length));   // 長い知らせほど長く出す
+}
+
+/* ============ 文字単位の差分 ============
+   1) 文（。！？改行で区切る）単位で対応を取り、2) 変わった部分だけ文字単位で比較する。
+   結果は [op, 文字列] の配列。op は 0=同じ / -1=削除 / 1=追加。 */
+function diffArr(a, b, deadline) {
+  const n = Math.min(a.length, b.length);
+  let p = 0; while (p < n && a[p] === b[p]) p++;
+  let s = 0; while (s < n - p && a[a.length-1-s] === b[b.length-1-s]) s++;
+  const out = [];
+  if (p) out.push([0, a.slice(0, p)]);
+  const am = a.slice(p, a.length - s), bm = b.slice(p, b.length - s);
+  if (am.length && bm.length) { for (const o of bisect(am, bm, deadline)) out.push(o); }
+  else if (am.length) out.push([-1, am]);
+  else if (bm.length) out.push([1, bm]);
+  if (s) out.push([0, a.slice(a.length - s)]);
+  return out;
+}
+let diffCut = false;   // 時間切れで計算を打ち切ったら true（結果が粗いことを画面で伝える）
+function bisect(a, b, deadline) {   // Myers O(ND)、中点分割で省メモリ
+  const n = a.length, m = b.length, maxD = Math.ceil((n + m) / 2), vOff = maxD, vLen = 2 * maxD + 2;
+  const v1 = new Int32Array(vLen).fill(-1), v2 = new Int32Array(vLen).fill(-1);
+  v1[vOff + 1] = 0; v2[vOff + 1] = 0;
+  const delta = n - m, front = delta % 2 !== 0;
+  let k1s = 0, k1e = 0, k2s = 0, k2e = 0;
+  const split = (x, y) => diffArr(a.slice(0, x), b.slice(0, y), deadline).concat(diffArr(a.slice(x), b.slice(y), deadline));
+  for (let d = 0; d < maxD; d++) {
+    if (Date.now() > deadline) { diffCut = true; break; }
+    for (let k1 = -d + k1s; k1 <= d - k1e; k1 += 2) {
+      const o = vOff + k1;
+      let x1 = (k1 === -d || (k1 !== d && v1[o-1] < v1[o+1])) ? v1[o+1] : v1[o-1] + 1;
+      let y1 = x1 - k1;
+      while (x1 < n && y1 < m && a[x1] === b[y1]) { x1++; y1++; }
+      v1[o] = x1;
+      if (x1 > n) k1e += 2;
+      else if (y1 > m) k1s += 2;
+      else if (front) {
+        const o2 = vOff + delta - k1;
+        if (o2 >= 0 && o2 < vLen && v2[o2] !== -1 && x1 >= n - v2[o2]) return split(x1, y1);
+      }
+    }
+    for (let k2 = -d + k2s; k2 <= d - k2e; k2 += 2) {
+      const o = vOff + k2;
+      let x2 = (k2 === -d || (k2 !== d && v2[o-1] < v2[o+1])) ? v2[o+1] : v2[o-1] + 1;
+      let y2 = x2 - k2;
+      while (x2 < n && y2 < m && a[n-x2-1] === b[m-y2-1]) { x2++; y2++; }
+      v2[o] = x2;
+      if (x2 > n) k2e += 2;
+      else if (y2 > m) k2s += 2;
+      else if (!front) {
+        const o1 = vOff + delta - k2;
+        if (o1 >= 0 && o1 < vLen && v1[o1] !== -1) {
+          const x1 = v1[o1], y1 = vOff + x1 - o1;
+          if (x1 >= n - x2) return split(x1, y1);
+        }
+      }
+    }
+  }
+  return [[-1, a], [1, b]];   // 時間切れ：まとめて置き換え扱い
+}
+function sentences(s) {
+  const out = [], T = '。！？!?', C = '」』）)】〕”’';
+  let st = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\n') { if (i > st) out.push(s.slice(st, i)); out.push('\n'); st = i + 1; }
+    else if (T.includes(ch)) {
+      let j = i + 1;
+      while (j < s.length && (T.includes(s[j]) || C.includes(s[j]))) j++;
+      out.push(s.slice(st, j)); st = j; i = j - 1;
+    }
+  }
+  if (st < s.length) out.push(s.slice(st));
+  return out;
+}
+function cpStr(arr) {
+  let s = '';
+  for (let i = 0; i < arr.length; i += 4096) s += String.fromCodePoint.apply(null, arr.slice(i, i + 4096));
+  return s;
+}
+function charDiff(a, b, deadline) {
+  const ca = Array.from(a, c => c.codePointAt(0)), cb = Array.from(b, c => c.codePointAt(0));
+  return diffArr(ca, cb, deadline).map(([op, arr]) => [op, cpStr(arr)]);
+}
+function normalize(ops) {   // 隣接する同種をまとめ、削除→追加の順に揃える
+  const out = []; let del = '', ins = '';
+  const flush = () => { if (del) out.push([-1, del]); if (ins) out.push([1, ins]); del = ins = ''; };
+  for (const [op, s] of ops) {
+    if (!s) continue;
+    if (op === -1) del += s;
+    else if (op === 1) ins += s;
+    else { flush(); if (out.length && out[out.length-1][0] === 0) out[out.length-1][1] += s; else out.push([0, s]); }
+  }
+  flush(); return out;
+}
+function cleanup(ops) {
+  // 大きな書き換えの間に偶然一致した 1〜2 文字（「の」「は」など）を書き換えに含めて読みやすくする
+  const grp = (i, dir) => { let mx = 0; for (let j = i + dir; j >= 0 && j < ops.length && ops[j][0] !== 0; j += dir) mx = Math.max(mx, cpLen(ops[j][1])); return mx; };
+  for (;;) {
+    const hit = [];
+    for (let i = 1; i < ops.length - 1; i++) {
+      if (ops[i][0] !== 0 || ops[i][1].includes('\n')) continue;
+      if (cpLen(ops[i][1]) * 4 <= Math.min(grp(i, -1), grp(i, 1))) hit.push(i);
+    }
+    if (!hit.length) return ops;
+    const next = [];
+    ops.forEach((o, i) => { if (hit.includes(i)) next.push([-1, o[1]], [1, o[1]]); else next.push(o); });
+    ops = normalize(next);
+  }
+}
+/* 書き換えに挟まれた短い一致（改行だけ、など）は、文の単位では確定させず、前後の書き換えと合わせて文字単位で比べ直す。
+   同じ「改行」は本文にいくつもあるので、文の単位では対応がひとつずれることがあり、そのままにすると
+   同じ文字列が「追加」と「削除」の両方に出る（改行を消して、近くに入れ直したときなど）。FOLD はその「短い」の上限（字数） */
+const FOLD = 24;
+function diffText(A, B, timeoutMs = 2000) {
+  if (A === B) return A ? [[0, A]] : [];
+  // 長文向け：先頭と末尾の共通部分を、段落の切れ目まで先に切り落としてから比べる
+  let [p, s] = commonEnds(A, B);
+  p = p ? A.lastIndexOf('\n', p - 1) + 1 : 0;
+  if (s) { const k = A.indexOf('\n', A.length - s); s = k < 0 ? 0 : A.length - 1 - k; }
+  if (p || s) {
+    const mid = diffText(A.slice(p, A.length - s), B.slice(p, B.length - s), timeoutMs);
+    return normalize([[0, A.slice(0, p)], ...mid, [0, A.slice(A.length - s)]]);
+  }
+  const deadline = Date.now() + timeoutMs;
+  const ta = sentences(A), tb = sentences(B), dict = new Map();
+  const id = t => { let v = dict.get(t); if (v === undefined) dict.set(t, v = dict.size); return v; };
+  const sops = diffArr(ta.map(id), tb.map(id), deadline);
+  const out = []; let i = 0, j = 0, del = '', ins = '';
+  const flush = () => {
+    if (del && ins) { for (const o of charDiff(del, ins, deadline)) out.push(o); }
+    else if (del) out.push([-1, del]);
+    else if (ins) out.push([1, ins]);
+    del = ins = '';
+  };
+  sops.forEach(([op, items], k) => {
+    const L = items.length;
+    if (op === 0) {
+      const t = ta.slice(i, i + L).join(''); i += L; j += L;
+      if ((del || ins) && k < sops.length - 1 && cpLen(t) <= FOLD) { del += t; ins += t; } else { flush(); out.push([0, t]); }
+    }
+    else if (op === -1) { del += ta.slice(i, i + L).join(''); i += L; }
+    else { ins += tb.slice(j, j + L).join(''); j += L; }
+  });
+  flush();
+  return cleanup(normalize(out));
+}
+function diffStats(ops) {
+  let add = 0, del = 0;
+  for (const [op, s] of ops) { if (op === 1) add += count(s); else if (op === -1) del += count(s); }
+  return { add, del };
+}
+function diffRegions(ops) {   // 変更区間 {os,oe,ns,ne}（UTF-16 位置）
+  const regs = []; let o = 0, n = 0, cur = null;
+  for (const [op, s] of ops) {
+    if (op === 0) { cur = null; o += s.length; n += s.length; continue; }
+    if (!cur) regs.push(cur = { os: o, oe: o, ns: n, ne: n });
+    if (op === -1) { o += s.length; cur.oe = o; } else { n += s.length; cur.ne = n; }
+  }
+  return regs;
+}
+function mapPos(x, regs, isEnd) {   // 旧テキスト上の位置 → 新テキスト上の位置
+  let delta = 0;
+  for (const r of regs) {
+    if (isEnd ? x <= r.os : x < r.os) break;
+    if (!isEnd && x === r.os && r.oe > r.os) return r.ns;
+    if (x >= r.oe) { delta = r.ne - r.oe; continue; }
+    return isEnd ? r.ns : r.ne;
+  }
+  return x + delta;
+}
+
+/* ============ ファイル形式 ============
+   本文（そのまま）のあとに、HTML コメントで囲んだ記録部を付ける。
+   複数行の値は各行の頭に「  | 」を付けて書く。
+   版は、最初の 1 つだけ全文（text:）、以降は直前の版との差分（delta:）で記録する。
+   delta の各行： =N … 直前の版から N 文字そのまま / -N … N 文字とばす / +文字列 … 挿入（改行は \n と書く） */
+const MARK_BEGIN = '<!-- suinote:1';
+const MARK_END = 'suinote:end -->';
+const escArrow = s => s.replace(/--(\\*)>/g, (m, bs) => '--' + bs + '\\>');
+const unescArrow = s => s.replace(/--(\\+)>/g, (m, bs) => '--' + bs.slice(1) + '>');
+const block = s => s.split('\n').map(l => '  | ' + escArrow(l)).join('\n');
+const oneLine = s => escArrow(String(s).replace(/\s*\n\s*/g, ' '));
+const blkCache = new WeakMap();   // 版 → { base, blk }（書き出し済みの文字列。版は不変なので使い回す）
+const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, '0'); };
+const escIns = s => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+const unescIns = s => s.replace(/\\(.)/g, (m, c) => c === 'n' ? '\n' : c);
+const makeDelta = ops => ops.map(([op, s]) => op === 0 ? '=' + s.length : op < 0 ? '-' + s.length : '+' + escIns(s));
+function applyDelta(base, lines) {
+  let pos = 0, out = '';
+  for (const l of lines) {
+    const r = l.slice(1);
+    if (l[0] === '=') { out += base.substr(pos, +r); pos += +r; }
+    else if (l[0] === '-') pos += +r;
+    else if (l[0] === '+') out += unescIns(r);
+  }
+  return out;
+}
+/* 版の全文はメモリにも持たない。差分で記録された版の text は、必要になったときに
+   直前の版から順にたどって復元する（直近に使った数版だけ覚えておく）。 */
+const lazy = new WeakMap();    // 版 → { dl, prev, check, ok }
+const textLRU = new Map();
+function cacheText(v, t) { textLRU.delete(v); textLRU.set(v, t); if (textLRU.size > 4) textLRU.delete(textLRU.keys().next().value); }
+function matText(v) {
+  let t = textLRU.get(v);
+  if (t !== undefined) { cacheText(v, t); return t; }
+  const chain = []; let cur = v;
+  while (cur && lazy.has(cur) && !textLRU.has(cur)) { chain.push(cur); cur = lazy.get(cur).prev; }
+  t = !cur ? '' : textLRU.has(cur) ? textLRU.get(cur) : cur.text;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const z = lazy.get(chain[i]); t = applyDelta(t, z.dl);
+    if (z.check && !z.ok) { z.ok = true; if (fnv(t) !== z.check) chain[i].broken = true; }
+  }
+  cacheText(v, t); return t;
+}
+function setLazy(v, z) { lazy.set(v, z); delete v.text; Object.defineProperty(v, 'text', { get: () => matText(v), enumerable: true, configurable: true }); }
+function versionBlock(v, baseId, dl, check, text) {
+  const L = ['', `[version ${v.id}]`, `created: ${v.created}`, `label: ${oneLine(v.label)}`];
+  if (v.chars != null) L.push(`chars: ${v.chars}`);
+  if (v.add != null) L.push(`change: +${v.add} -${v.del}`);
+  if (dl) { L.push(`base: ${baseId}`); if (check) L.push(`check: ${check}`); L.push('delta:', dl.map(l => '  | ' + escArrow(l)).join('\n')); }
+  else L.push('text:', block(text));
+  return L.join('\n');
+}
+function ensureBlock(vs, i) {
+  const v = vs[i], prev = vs[i - 1], baseId = prev ? prev.id : null, c = blkCache.get(v);
+  if (c && c.base === baseId) return c.blk;
+  const vt = v.text;
+  let dl = null, check = '';
+  v.chars = chars(vt);
+  if (prev) {
+    const ops = diffText(prev.text, vt, 5000), st = diffStats(ops);
+    v.add = st.add; v.del = st.del; dl = makeDelta(ops);
+    if (dl.join('\n').length >= vt.length) dl = null;   // ほぼ全面改稿なら全文のほうが小さい
+  } else { delete v.add; delete v.del; }
+  if (dl) { check = fnv(vt); setLazy(v, { dl, prev, check, ok: true }); cacheText(v, vt); }
+  else { lazy.delete(v); textLRU.delete(v); Object.defineProperty(v, 'text', { value: vt, writable: true, enumerable: true, configurable: true }); }
+  const blk = versionBlock(v, baseId, dl, check, vt);
+  blkCache.set(v, { base: baseId, blk });
+  return blk;
+}
+function serializeDoc(doc) {
+  if (!doc.comments.length && !doc.versions.length) return doc.text;
+  const L = [MARK_BEGIN + ' この行から下は「推敲ノート」のコメントと版の記録です（本文ではありません）'];
+  for (const c of doc.comments) {
+    L.push('', `[comment ${c.id}]`, `kind: ${c.kind}`);
+    if (c.kind === 'anchor') L.push(`range: ${c.start}-${c.end}`);
+    L.push(`created: ${c.created}`, `status: ${c.resolved ? 'resolved' : 'open'}`);
+    if (c.kind === 'anchor') L.push('quote:', block(c.quote));
+    L.push('text:', block(c.text));
+  }
+  let out = doc.text + '\n\n' + L.join('\n');
+  for (let i = 0; i < doc.versions.length; i++) out += '\n' + ensureBlock(doc.versions, i);
+  return out + '\n\n' + MARK_END + '\n';
+}
+function parseDoc(raw) {
+  const src = raw.replace(/\r\n?/g, '\n');
+  const lines = src.split('\n');
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].startsWith(MARK_BEGIN)) { at = i; break; }
+  const doc = { text: src, comments: [], versions: [] };
+  if (at < 0) return doc;
+  doc.text = lines.slice(0, at).join('\n').replace(/\n$/, '');
+  let cur = null, key = null;
+  const done = () => {
+    if (!cur) return;
+    const f = cur.f, txt = k => (f[k] || []).join('\n');
+    if (cur.type === 'comment') {
+      const m = /^(\d+)-(\d+)$/.exec(f.range || '');
+      const anchor = f.kind === 'anchor';
+      doc.comments.push({ id: cur.id, kind: anchor ? 'anchor' : 'global', start: m ? +m[1] : 0, end: m ? +m[2] : 0,
+        quote: anchor ? txt('quote') : '', text: txt('text'), created: f.created || '', resolved: f.status === 'resolved' });
+    } else {
+      doc.versions.push({ id: parseInt(cur.id, 10) || doc.versions.length + 1, created: f.created || '', label: f.label || '', text: txt('text'), _f: f });
+    }
+    cur = null;
+  };
+  for (let i = at + 1; i < lines.length; i++) {
+    const ln = lines[i];
+    if (ln.startsWith('suinote:end')) break;
+    let m;
+    if ((m = /^\s*\| ?(.*)$/.exec(ln))) { if (cur && key) (cur.f[key] = cur.f[key] || []).push(unescArrow(m[1])); }
+    else if ((m = /^\[(comment|version) ([^\]]+)\]\s*$/.exec(ln))) { done(); cur = { type: m[1], id: m[2], f: {} }; key = null; }
+    else if ((m = /^([a-z]+):\s?(.*)$/.exec(ln)) && cur) {
+      key = m[1];
+      if (key === 'text' || key === 'quote' || key === 'delta') cur.f[key] = []; else cur.f[key] = unescArrow(m[2]);
+    }
+  }
+  done();
+  const byId = new Map();
+  for (const v of doc.versions) {   // 差分で記録された版は、使うときに全文へ戻す
+    const f = v._f; delete v._f;
+    const m = /^\+(\d+) -(\d+)$/.exec(f.change || '');
+    if (m) { v.add = +m[1]; v.del = +m[2]; }
+    if (f.chars) v.chars = +f.chars;
+    if (f.delta) {
+      const base = byId.get(String(f.base));
+      if (!base) v.broken = true;
+      setLazy(v, { dl: f.delta, prev: base || null, check: f.check || '', ok: false });
+      blkCache.set(v, { base: parseInt(f.base, 10), blk: versionBlock(v, f.base, f.delta, f.check, null) });
+    }
+    byId.set(String(v.id), v);
+  }
+  // 外部で本文が編集されていた場合に備え、引用文で位置を合わせ直す
+  for (const c of doc.comments) {
+    if (c.kind !== 'anchor') continue;
+    c.start = Math.min(c.start, doc.text.length); c.end = Math.min(Math.max(c.end, c.start), doc.text.length);
+    if (!c.quote || doc.text.slice(c.start, c.end) === c.quote) continue;
+    let best = -1, from = 0, p;
+    while ((p = doc.text.indexOf(c.quote, from)) >= 0) { if (best < 0 || Math.abs(p - c.start) < Math.abs(best - c.start)) best = p; from = p + 1; }
+    if (best >= 0) { c.start = best; c.end = best + c.quote.length; } else c.end = c.start;
+  }
+  return doc;
+}
+
+/* ============ 状態 ============ */
+const S = {
+  text: '', comments: [], versions: [], fileName: '無題.md', handle: null, dirty: false, crlf: false,
+  active: null, composer: null, filter: 'open', tab: 'c', view: 'edit', split: false,
+  dFrom: 'cur', dTo: 'cur', dMode: 'inline', dOnly: true, dCur: -1, dGroups: 0, dRows: null,
+};
+const ta = $('#ta'), backdrop = $('#backdrop');
+/* 未保存分の退避先。容量に余裕のある IndexedDB（このブラウザ内だけの保存領域）を使う */
+let dbP;
+const idb = () => dbP || (dbP = new Promise((res, rej) => {
+  const r = indexedDB.open('suinote', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+}));
+const bkTx = (mode, fn) => idb().then(db => new Promise((res, rej) => {
+  const tx = db.transaction('kv', mode), rq = fn(tx.objectStore('kv'));
+  tx.oncomplete = () => res(rq.result); tx.onerror = tx.onabort = () => rej(tx.error);
+}));
+const kvPut = (k, val) => bkTx('readwrite', st => val == null ? st.delete(k) : st.put(val, k));
+const kvGet = k => bkTx('readonly', st => st.get(k));
+const bkSet = val => kvPut('backup', val), bkGet = () => kvGet('backup');
+/* 前回のファイル（ブラウザが発行するファイルの控え）。次回起動時の自動オープンと、「開く」の初期フォルダに使う */
+let lastHandle = null;
+const rememberHandle = h => { if (h) { lastHandle = h; kvPut('last', h).catch(() => {}); } };
+const pickOpts = extra => { const o = { ...ftypes(), id: 'suinote', ...extra }; const h = S.handle || lastHandle; if (h) o.startIn = h; return o; };
+async function pick(fn, extra) {   // 初期フォルダの指定が通らない環境では、指定なしでやり直す
+  try { return await fn(pickOpts(extra)); }
+  catch (e) { if (e.name === 'AbortError' || e.name === 'SecurityError') throw e; return fn({ ...ftypes(), ...extra }); }
+}
+const bkClear = () => { clearTimeout(touch.t); bkSet(null).catch(() => {}); };
+const latest = () => S.versions[S.versions.length - 1];
+/* コメントと版の目印（番号には頼らない）。開いた・保存した時点の一覧を S.base に覚えておき、
+   ほかのアプリがファイルに足したものと、手元で消したものを見分ける */
+const sigC = c => c.created + '\n' + c.text, sigV = v => v.created + '\n' + v.label;
+const baseOf = d => ({ c: new Set(d.comments.map(sigC)), v: new Set(d.versions.map(sigV)) });
+const verText = id => id === 'cur' ? S.text : id === 'ext' && ext ? ext.doc.text : (S.versions.find(v => String(v.id) === String(id)) || { text: '' }).text;
+
+function touch() {
+  S.dirty = true; renderHead();
+  clearTimeout(touch.t);
+  touch.t = setTimeout(() => {
+    bkSet({ name: S.fileName, data: serializeDoc(S), stamp: S.stamp }).catch(() => {
+      if (!touch.warned) { touch.warned = true; note('未保存分の自動退避ができません。こまめに保存してください', true); }
+    });
+  }, 2000);
+}
+function remap(regs, newText) {
+  const list = S.comments.filter(c => c.kind === 'anchor');
+  if (S.composer && S.composer.kind === 'anchor') list.push(S.composer);
+  for (const c of list) {
+    let s = mapPos(c.start, regs, false), e = mapPos(c.end, regs, true);
+    if (e < s) s = e = Math.min(s, e);
+    c.start = s; c.end = e;
+    if (e > s) c.quote = newText.slice(s, e);
+  }
+}
+function loadDoc(doc, name, handle) {
+  S.text = doc.text; S.comments = doc.comments; S.versions = doc.versions.sort((a, b) => a.id - b.id);
+  S.fileName = name; S.handle = handle || null; S.dirty = false; S.active = null; S.composer = null;
+  S.dFrom = S.dTo = 'cur'; S.stamp = null; S.savedAt = ''; S.base = baseOf(S); setExt(null); note();
+  for (let i = 0; i < S.versions.length; i++) ensureBlock(S.versions, i);
+  ta.value = S.text; ta.setSelectionRange(0, 0); ta.scrollTop = 0;   // カーソルも先頭へ（末尾のままだと、最初のプレビューが末尾に飛ぶ）
+  closeComposer(); renderAll();
+}
+function replaceText(newText) {   // 復元など、プログラムからの本文差し替え
+  remap(diffRegions(diffText(S.text, newText)), newText);
+  S.text = newText; ta.value = newText; touch(); renderAll();
+}
+
+/* ============ 執筆ペイン ============ */
+/* コメントの印は、本文と同じ組版の「下敷き」に描く。下敷きは段落ごとの div にして、
+   内容が変わった段落だけを差し替える（数十万字でも 1 打鍵ごとの描き直しを小さく保つため）。 */
+/* 印そのものは Custom Highlight で塗る。文字をタグで区切ると字送りが変わり、本文とずれるため。 */
+const bd = { keys: [], divs: [] };
+function syncParas(box, st, keys, fill) {   // box の中身を「段落ごとの div」として keys に合わせる。変わった段落だけ差し替える
+  const n = keys.length, old = st.keys, lim = Math.min(old.length, n);
+  let a = 0; while (a < lim && old[a] === keys[a]) a++;
+  let b = 0; while (b < lim - a && old[old.length - 1 - b] === keys[n - 1 - b]) b++;
+  let rm = old.length - a - b;
+  if (rm > 3000) { box.textContent = ''; st.divs = []; a = b = rm = 0; }   // 大きく変わったときは作り直す
+  const fresh = [], frag = document.createDocumentFragment();
+  for (let i = a; i < n - b; i++) {
+    const d = document.createElement('div');
+    if (fill) fill(d, keys[i]); else if (keys[i]) d.textContent = keys[i]; else d.appendChild(document.createElement('br'));
+    fresh.push(d); frag.appendChild(d);
+  }
+  const next = st.divs[a + rm] || null;
+  for (let i = a; i < a + rm; i++) st.divs[i].remove();
+  box.insertBefore(frag, next);
+  st.divs = st.divs.slice(0, a).concat(fresh, st.divs.slice(a + rm));
+  st.keys = keys;
+}
+/* ============ 分割表示（参照用のもう 1 枚） ============
+   同じ本文を読み取り専用でもう 1 枚表示する。
+   組み方は 2 通り。「原文」は執筆側と同じ組みで、スクロール位置をそのまま交換できる。
+   「仕上がり」はプレビューと同じ組み（ルビを振り、縦書きでは句読点をぶら下げる）で、行の折り返しが執筆側と違うので、段落を目印に位置を合わせる。
+   どちらも段落 1 つが div 1 つ（rf.divs の番号 = 段落の番号）。 */
+const ref = $('#ref'), rf = { keys: [], divs: [] };
+let refFin = false;
+function refFill(d, key) {   // 仕上がりの組みで、段落 1 つ分を作る
+  if (!key) return void d.appendChild(document.createElement('br'));
+  if (!isVert()) return void (d.innerHTML = rubyHtml(key));
+  let html = '';
+  genko(key, (u, i, j, h) => { let s = ''; for (let k = i; k < h; k++) s += u[k].r ? `｜${u[k].t}《${u[k].r}》` : u[k].t; html += `<div class="gl">${rubyHtml(s)}</div>`; });
+  d.innerHTML = html;
+}
+function rebuildRef() {   // 組み方が変わったとき（原文⇔仕上がり、縦⇔横、ぶら下げる文字）に作り直す。見ていた段落は保つ
+  const an = S.split && refAnchor();
+  rf.keys = []; rf.divs = []; ref.textContent = '';
+  renderRef();
+  if (an && rf.divs[an.idx]) bringTo(ref, rf.divs[an.idx], an.off);
+}
+function setRefFin(on) {
+  refFin = on; pref('refFin', on ? '1' : '');
+  $('#rRaw').setAttribute('aria-pressed', !on); $('#rFin').setAttribute('aria-pressed', on);
+  rebuildRef();
+}
+function taPara() {   // 執筆側で先頭に見えている段落と、その頭が欄の端からどれだけ入っているか（refAnchor と同じ形）
+  syncParas(backdrop, bd, S.text.split('\n')); syncScroll();
+  const i = firstSeen(ta, bd.divs), b = ta.getBoundingClientRect(), r = bd.divs[i].getBoundingClientRect();
+  return { idx: i, off: isVert() ? b.right - r.right : r.top - b.top };
+}
+function refAnchor() {   // 参照側でいま先頭に見えている段落と、その見えている位置
+  const d = rf.divs; if (!d.length || !ref.offsetHeight) return null;
+  const box = ref.getBoundingClientRect(), v = isVert();
+  let lo = 0, hi = d.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1, r = d[m].getBoundingClientRect(); if (v ? r.left < box.right : r.bottom > box.top) hi = m; else lo = m + 1; }
+  const r = d[lo].getBoundingClientRect();
+  return { el: d[lo], idx: lo, off: v ? box.right - r.right : r.top - box.top };
+}
+function renderRef() {
+  if (!S.split) return;
+  const an = refAnchor();
+  syncParas(ref, rf, S.text.split('\n'), refFin ? refFill : null);
+  if (!an || !an.el.isConnected) return;
+  // 執筆側で前のほうを書き換えても、参照側で見ている箇所が動かないようにする
+  const box = ref.getBoundingClientRect(), r = an.el.getBoundingClientRect();
+  if (isVert()) ref.scrollLeft -= (box.right - r.right) - an.off; else ref.scrollTop += (r.top - box.top) - an.off;
+}
+function setSplit(on) {
+  hold(() => {
+    S.split = on;
+    $('#bSplit').setAttribute('aria-pressed', on);
+    document.body.classList.toggle('split', on && S.view === 'edit');
+    fitVert();
+  });
+  if (on) {   // 開いたときは、執筆側と同じ場所から
+    renderRef();
+    if (refFin) { const t = taPara(); if (rf.divs[t.idx]) bringTo(ref, rf.divs[t.idx], t.off); }
+    else { ref.scrollTop = ta.scrollTop; ref.scrollLeft = ta.scrollLeft; }
+  }
+  syncScroll(); drawBar();
+}
+function swapPanes() {   // 執筆側と参照側の表示位置を入れ替え、カーソルを新しい位置の段落頭に置く
+  const an = refAnchor(), t = [ta.scrollTop, ta.scrollLeft];
+  if (refFin) {   // 組みが違うので、段落を目印に入れ替える
+    const tp = taPara();
+    if (an && bd.divs[an.idx]) bringTo(ta, bd.divs[an.idx], an.off);
+    if (rf.divs[tp.idx]) bringTo(ref, rf.divs[tp.idx], tp.off);
+  } else { ta.scrollTop = ref.scrollTop; ta.scrollLeft = ref.scrollLeft; ref.scrollTop = t[0]; ref.scrollLeft = t[1]; }
+  syncScroll();
+  if (!an) return;
+  const idx = an.off < -1 && an.idx + 1 < rf.keys.length ? an.idx + 1 : an.idx;   // 途中から見えている段落なら、次の段落の頭へ
+  let p = 0; for (let i = 0; i < idx; i++) p += rf.keys[i].length + 1;
+  ta.focus({ preventScroll: true }); ta.setSelectionRange(p, p);
+}
+const markRange = new Map();   // コメント id → 印の先頭の Range（該当箇所へ移動するときに使う）
+const HL = window.Highlight && window.CSS && CSS.highlights ? { cm: new Highlight(), on: new Highlight(), pend: new Highlight() } : null;
+if (HL) { HL.on.priority = 2; HL.pend.priority = 1; CSS.highlights.set('sn-cm', HL.cm); CSS.highlights.set('sn-on', HL.on); CSS.highlights.set('sn-pend', HL.pend); }
+function renderBackdrop() {
+  const marks = [];
+  for (const c of S.comments) if (c.kind === 'anchor' && c.end > c.start && (!c.resolved || c.id === S.active)) marks.push(c);
+  const cp = S.composer;
+  if (cp && cp.kind === 'anchor' && !cp.editId && cp.end > cp.start) marks.push({ id: '_new', start: cp.start, end: cp.end });
+  markRange.clear();
+  if (HL) { HL.cm.clear(); HL.on.clear(); HL.pend.clear(); }
+  if (!marks.length || !HL) { if (bd.keys.length) { backdrop.textContent = ''; bd.keys = []; bd.divs = []; } return; }
+  const keys = S.text.split('\n'), n = keys.length;
+  syncParas(backdrop, bd, keys);
+  const bdDivs = bd.divs;
+  const starts = new Int32Array(n);
+  for (let i = 0, o = 0; i < n; i++) { starts[i] = o; o += keys[i].length + 1; }
+  const lineAt = p => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= p) lo = m; else hi = m - 1; } return lo; };
+  for (const m of marks) {
+    const hl = m.id === S.active ? HL.on : m.id === '_new' ? HL.pend : HL.cm;
+    for (let i = lineAt(m.start), e = lineAt(m.end - 1); i <= e; i++) {
+      const node = bdDivs[i].firstChild, L = keys[i].length;
+      const s = Math.max(0, m.start - starts[i]), t = Math.min(L, m.end - starts[i]);
+      if (!node || node.nodeType !== 3 || t <= s) continue;
+      const r = new Range(); r.setStart(node, s); r.setEnd(node, t); hl.add(r);
+      if (!markRange.has(m.id)) markRange.set(m.id, r);
+    }
+  }
+  syncScroll();
+}
+const syncScroll = () => { backdrop.scrollTop = ta.scrollTop; backdrop.scrollLeft = ta.scrollLeft; };
+ta.addEventListener('scroll', syncScroll);
+const isVert = () => document.documentElement.hasAttribute('data-vert');
+const STACK_MIN = 18;   // 縦書きの分割を上下に並べるときの、字の大きさの下限（px）
+/* 原稿の字の大きさ。変えるのは原稿の欄だけで、ボタンやコメント欄は変えない。横書きと縦書きで別々に覚える。
+   横書きは既定 17px。縦書きは、1 行 20 字が画面の高さに収まる大きさを自動で選び、指定があってもそれを上限にする */
+const FS_DEF = 17, FS_MIN = 8, FS_MAX = 48;
+/* タッチ端末で画面のキーボードが出ているあいだに縮んだ高さ。字の大きさは、キーボードが出る前の高さで決める
+   （出し入れのたびに字が小さくならないように。そのあいだは 1 行が 20 字より短くなる） */
+const full = { w: 0, h: 0 };
+function keyb() {
+  if (!coarse.matches) return 0;
+  if (full.w !== innerWidth) { full.w = innerWidth; full.h = 0; }   // 向きを変えたら測り直す
+  full.h = Math.max(full.h, innerHeight); return full.h - innerHeight;
+}
+function fitVert() {   // 字の大きさを決め直す。縦書きでは、ずれが積もらないよう整数 px にする
+  const st = document.documentElement.style, H = $('main').clientHeight + keyb();
+  const showFs = px => { $('#fsNow').textContent = px + 'px' + (isVert() && !pref('fsV') ? '（自動）' : ''); };
+  if (!isVert()) { const px = +pref('fsH') || FS_DEF; st.setProperty('--fs', px + 'px'); showFs(px); return drawBar(); }
+  // 字の大きさは高さ（1 行 20 字）だけで決める。横方向は表示領域いっぱいに行を並べる
+  // お知らせの行が出て枠が少し低くなっても、字の大きさは変えない（読んでいる文が組み直されないように）。
+  // 20 字が本当に収まらなくなるとき（hard を超えるとき）だけ小さくする
+  const notes = [...document.querySelectorAll('header .note:not([hidden])')].reduce((h, e) => h + e.offsetHeight + 8, 0);
+  const hard = S.view === 'prev' ? (H - 118) / 21.5 : (H - 68) / 20.4;
+  const max1 = Math.floor(Math.min((H + notes - 130) / 21.5, hard)), max2 = Math.floor((H - 176) / 40.8), want = +pref('fsV');
+  // 分割中：20字×20行を上下に 2 枚並べられるなら上下、そうでなければ左右に並べる。
+  // 字の大きさが自動のときは、小さくなりすぎない（STACK_MIN px 以上）場合だけ。指定があるときは、その大きさで 2 枚が収まる場合
+  const stack = S.split && S.view === 'edit' && (want ? Math.max(FS_MIN, want) <= max2 : Math.min(30, max2) >= STACK_MIN), max = stack ? max2 : max1;
+  document.documentElement.toggleAttribute('data-vstack', stack);
+  const fs = want ? Math.max(FS_MIN, Math.min(want, max)) : Math.max(FS_MIN, Math.min(30, max));   // 低い画面では、字を小さくしてでも 20 字とスクロールバーを枠に収める
+  showFs(fs);
+  const lh = Math.round(fs * 1.9);
+  st.setProperty('--vfs', fs + 'px'); st.setProperty('--vlh', lh + 'px'); st.setProperty('--pg', Math.round(fs * 0.5) + 'px');
+  const el = [ta, $('#pv'), $('#diffBody')].find(e => e.offsetHeight);   // 横スクロールバーの厚み分を足して 20 字を確保
+  if (el && (coarse.matches || el.offsetHeight > el.clientHeight)) st.setProperty('--sb', (el.offsetHeight - el.clientHeight) + 'px');   // タッチ端末ではバーが場所を取らないので 0 になる
+  drawBar();
+}
+window.addEventListener('resize', fitVert);
+const stepFs = d => hold(() => stepFs0(d));
+function stepFs0(d) {   // d = ±1 で 1px ずつ変える。0 なら既定（縦書きは自動）に戻す
+  const key = isVert() ? 'fsV' : 'fsH', cur = parseInt($('#fsNow').textContent), was = pref(key) || '';
+  pref(key, d ? String(Math.max(FS_MIN, Math.min(FS_MAX, cur + d))) : '');
+  fitVert();
+  const now = parseInt($('#fsNow').textContent);
+  if (d && now === cur) { pref(key, was); fitVert(); }   // 変わらなかったときは、覚えている値を変えない（自動のままなら自動のまま）
+  if (d > 0 && now === cur) toast(isVert() ? 'これ以上大きくすると、1 行 20 字と上下の余白が画面の高さに収まりません' : 'これ以上は大きくできません');
+}
+/* els（box の中に順に並ぶ要素）のうち、いま先頭に見えているものの番号。端から edge px 以内にしか見えていないものは数えない */
+const EDGE = 30;
+function firstSeen(box, els, edge = 0) {
+  const b = box.getBoundingClientRect(), v = isVert();
+  let lo = 0, hi = els.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1, r = els[m].getBoundingClientRect(); if (v ? r.left < b.right - edge : r.bottom > b.top + edge) hi = m; else lo = m + 1; }
+  return lo;
+}
+/* el の頭が、box の端から off だけ入ったところに来るように送る */
+function bringTo(box, el, off = 0) {
+  const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (isVert()) box.scrollLeft -= (b.right - r.right) - off; else box.scrollTop += (r.top - b.top) - off;
+}
+/* 字の大きさ・書体・分割・欄の開閉で組みが変わっても、見ていた場所から読み続けられるようにする。
+   fn の前に「先頭に見えているもの」を控え、fn のあとで同じものを先頭に戻す */
+function hold(fn) {
+  if (!S.text) return fn();
+  const box = S.view === 'prev' ? $('#pv') : S.view === 'diff' ? $('#diffBody') : null;
+  const els = box && (S.view === 'diff' ? box.children : box.querySelectorAll(isVert() ? '.gl' : ':scope > div'));
+  const el = els && els.length ? els[firstSeen(box, els, EDGE)] : null;
+  let off = 0; if (el) { const b = box.getBoundingClientRect(), r = el.getBoundingClientRect(); off = isVert() ? b.right - r.right : r.top - b.top; }
+  // 続けて何度も変えるとき（Ctrl+ホイールなど）は、最初に控えた場所を使い続ける。毎回控え直すと、少しずつ前へずれていく
+  const key = () => [ta.scrollTop, ta.scrollLeft, S.text.length, isVert()].join();
+  const at = box || !ta.offsetHeight ? null : hold.k === key() ? hold.at : topPos(), ra = at && S.split && refAnchor();
+  fn();
+  if (at) { seeAt(at); hold.at = at; hold.k = key(); }
+  if (ra && ra.el.isConnected) bringTo(ref, ra.el, ra.off);
+  if (el && el.isConnected) bringTo(box, el, off);
+  drawBar();
+}
+function setVert(on) {
+  // 切り替えても、見ていた場所から読み続けられるようにする。切り替える前に「先頭に見えているもの」を控えておく
+  const turn = on !== isVert(), body = $('#diffBody');
+  const at = !turn ? null : S.view === 'edit' ? topPos() : S.view === 'prev' ? pvTop() : body.children[firstSeen(body, body.children, EDGE)];
+  const ra = turn && S.split && S.view === 'edit' && refAnchor();
+  document.documentElement.toggleAttribute('data-vert', on);
+  $('#bVert').setAttribute('aria-pressed', on); $('#bHorz').setAttribute('aria-pressed', !on);
+  fitVert();
+  if (refFin) rebuildRef();
+  if (S.view === 'prev') renderPreview(turn ? at : undefined);
+  pref('vert', on ? '1' : '');
+  renderBackdrop();
+  if (!turn) return;
+  if (S.view === 'edit') seeAt(at); else if (S.view === 'diff' && at) bringTo(body, at, 24);
+  if (ra && rf.divs[ra.idx]) bringTo(ref, rf.divs[ra.idx], Math.max(0, ra.off));
+  drawBar();
+}
+for (const el of [ta, ref, $('#pv'), $('#diffBody')]) el.addEventListener('wheel', e => {   // 縦書きでは、ホイールの上下で行送り方向（左右）に進む
+  if (e.ctrlKey) {   // Ctrl+ホイール：画面全体の拡大ではなく、原稿の字の大きさだけを変える
+    e.preventDefault();
+    if (e.timeStamp - (stepFs.at || 0) > 60) { stepFs.at = e.timeStamp; stepFs(e.deltaY < 0 ? 1 : -1); }   // 続けて届く分は間引く
+    return;
+  }
+  if (!isVert() || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  e.preventDefault(); el.scrollLeft -= e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+}, { passive: false });
+
+/* ============ ルビ（青空文庫式：｜親文字《よみ》／漢字《よみ》） ============ */
+const KANJI = '\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\u{20000}-\\u{323AF}々〆ヶ仝';
+const RUBY = new RegExp(`[｜|]([^｜|《》\\n]+)《([^《》\\n]+)》|([${KANJI}]+)《([^《》\\n]+)》`, 'gu');
+const stripRuby = s => s.includes('《') ? s.replace(RUBY, (m, b1, r1, b2) => b1 || b2) : s;   // 字数・枚数はルビを除いて数える
+const chars = t => count(stripRuby(t));   // 画面に出す字数は、どこでも「改行とルビを除いた数」にそろえる
+const rubyHtml = s => s.includes('《') ? esc(s).replace(RUBY, (m, b1, r1, b2, r2) => `<ruby>${b1 || b2}<rt>${r1 || r2}</rt></ruby>`) : esc(s);
+function insertRuby() {
+  if (S.view !== 'edit') { toast('ルビは執筆画面で入力します'); return; }
+  const s = ta.selectionStart, e = ta.selectionEnd, sel = S.text.slice(s, e);
+  if (sel.includes('\n')) { toast('ルビを振る語は 1 行の中で選んでください'); return; }
+  ta.focus();
+  document.execCommand('insertText', false, sel ? `｜${sel}《》` : '《》');   // 元に戻す（Ctrl+Z）が効く入れ方
+  const p = ta.selectionStart - 1; ta.setSelectionRange(p, p);   // 《》の中にカーソルを置く
+}
+/* ============ 原稿用紙の組み（20字×20行） ============
+   1 行は 20 マス。全角 1 字 = 1 マス、半角 1 字 = 半マス、ルビは親文字の分だけ数える。
+   行頭に来てしまう「ぶら下げる文字」（既定は 。、，．」』））は、前の行の 20 字目の下に収める。
+   それ以外の文字（小書きのかな・長音・々・？！など）は、原稿用紙の作法どおり行頭に置く。 */
+const HANG_DEF = '。、，．」』）';
+let hangSet = pref('hang') ?? HANG_DEF;
+const cellW = ch => { const c = ch.codePointAt(0); return c < 0x100 || (c >= 0xFF61 && c <= 0xFF9F) ? 0.5 : 1; };
+function paraUnits(p) {   // 段落 → [{ t: 文字（ルビなら親文字）, r: よみ, w: マス数 }]
+  const out = [], plain = s => { for (const ch of s) out.push({ t: ch, w: cellW(ch) }); };
+  if (!p.includes('《')) { plain(p); return out; }
+  let at = 0;
+  for (const m of p.matchAll(RUBY)) {
+    plain(p.slice(at, m.index));
+    const b = m[1] || m[3]; let w = 0; for (const ch of b) w += cellW(ch);
+    out.push({ t: b, r: m[2] || m[4], w }); at = m.index + m[0].length;
+  }
+  plain(p.slice(at)); return out;
+}
+function genko(text, emit) {   // 行数を返す。emit(単位の配列, 行の始まり, 20 マス目の次, 行の終わり（ぶら下げ込み）, 段落番号)
+  let n = 0; const paras = text.split('\n');
+  for (let pi = 0; pi < paras.length; pi++) {
+    const u = paraUnits(paras[pi]);
+    if (!u.length) { n++; if (emit) emit(u, 0, 0, 0, pi); continue; }
+    for (let i = 0; i < u.length;) {
+      let w = 0, j = i;
+      while (j < u.length && (j === i || w + u[j].w <= 20)) { w += u[j].w; j++; }
+      let h = j; while (h < u.length && h - j < 2 && !u[h].r && hangSet.includes(u[h].t)) h++;
+      n++; if (emit) emit(u, i, j, h, pi);
+      i = h;
+    }
+  }
+  return n;
+}
+/* 原稿用紙の何枚目か。段落ごとの「そこまでの行数」を覚えておき、位置から枚数をすぐ出せるようにする */
+let sh = { text: null, cum: [], n: 0 };
+function sheets() {   // 本文が変わっていれば数え直す
+  if (sh.text !== S.text) { const cum = []; let n = 0; genko(S.text, (u, i, j, h, pi) => { if (cum.length <= pi) cum.push(n); n++; }); sh = { text: S.text, cum, n: S.text ? n : 0 }; }
+  return sh;
+}
+const sheetOf = (li, head) => Math.max(1, Math.ceil(((sh.cum[li] ?? sh.n) + genko(head)) / 20));   // li 番目の段落の、head のあとの位置
+function sheetAt(p) {
+  let li = 0, ls = 0;
+  for (let i = S.text.indexOf('\n'); i >= 0 && i < p; i = S.text.indexOf('\n', i + 1)) { li++; ls = i + 1; }
+  return sheetOf(li, S.text.slice(ls, p));
+}
+let pvP = null;   // プレビューの各行が、本文の何段落目か（縦書きのとき。横書きは行 = 段落なので null）
+function pvTop() {   // プレビューで、いま先頭に見えている段落
+  const els = $('#pv').querySelectorAll(isVert() ? '.gl' : ':scope > div');
+  if (!els.length) return undefined;
+  const i = firstSeen($('#pv'), els, EDGE); return pvP ? pvP[i] : i;
+}
+function renderPreview(para) {   // 横書き：段落ごとに流す。縦書き：原稿用紙の組みで 20 行ごとに 1 枚。para は先頭に表示する段落（省くとカーソルのある段落）
+  const pv = $('#pv'), vert = isVert(), L = [];
+  const caret = para ?? S.text.slice(0, ta.selectionStart).split('\n').length - 1;   // 執筆画面のカーソルがある段落から表示する
+  let target = -1, hung = 0;
+  pvP = vert ? [] : null;
+  if (vert) genko(S.text, (u, i, j, h, pi) => {
+    pvP.push(pi);
+    let s = ''; for (let k = i; k < h; k++) s += u[k].r ? `｜${u[k].t}《${u[k].r}》` : u[k].t;
+    if (target < 0 && pi === caret) target = L.length;
+    if (h > j) hung++;
+    L.push(s);
+  });
+  else { for (const l of S.text.split('\n')) L.push(l); target = caret; }
+  const line = (s, k) => `<div${vert ? ' class="gl"' : ''}${k === target ? ' id="pvAt"' : ''}>${rubyHtml(s) || '<br>'}</div>`;
+  let html = '';
+  if (vert) for (let p = 0; p < L.length; p += 20) html += '<div class="gp">' + L.slice(p, p + 20).map((s, k) => line(s, p + k)).join('') + '</div>';
+  else html = L.map(line).join('');
+  pv.innerHTML = html;
+  $('#pvInfo').textContent = `${nf(Math.ceil(L.length / 20))}枚（${nf(L.length)}行、ぶら下げ ${nf(hung)}行）`;
+  if (caret > 0 && $('#pvAt')) { if (para === undefined) $('#pvAt').scrollIntoView({ block: 'center', inline: 'center' }); else bringTo(pv, $('#pvAt'), 24); }
+  else { pv.scrollTop = 0; pv.scrollLeft = 0; }
+}
+ta.addEventListener('input', () => {
+  const o = S.text, n = ta.value;
+  if (o === n) return;
+  const [p, s] = commonEnds(o, n);
+  remap([{ os: p, oe: o.length - s, ns: p, ne: n.length - s }], n);
+  S.text = n; touch(); renderBackdrop(); renderRef(); renderStatus(); later();
+});
+let laterT;
+function later() { clearTimeout(laterT); laterT = setTimeout(() => { renderComments(); renderDelta(); }, 350); }
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement !== ta) return;
+  renderStatus();
+  const p = ta.selectionStart;
+  let hit = null;
+  for (const c of S.comments) if (c.kind === 'anchor' && c.end > c.start && c.start <= p && p <= c.end && (!c.resolved || S.filter !== 'open'))
+    if (!hit || c.end - c.start < hit.end - hit.start) hit = c;
+  setActive(hit ? hit.id : null, true);
+});
+function setActive(id, fromEditor) {
+  if (S.active === id) return;
+  S.active = id; renderBackdrop();
+  document.querySelectorAll('#cList .card').forEach(el => el.classList.toggle('on', el.dataset.id === id));
+  if (fromEditor && id) { const el = document.querySelector(`#cList .card[data-id="${id}"]`); if (el) el.scrollIntoView({ block: 'nearest' }); }
+  renderCm();
+}
+/* 右の欄を畳んでいるあいだは、カーソルのある箇所のコメントを下の欄に出す（押すと欄を開く） */
+function renderCm() {
+  const c = document.body.classList.contains('noside') && S.comments.find(x => x.id === S.active), el = $('#sCm');
+  el.hidden = !c; el.textContent = c ? 'コメント：' + c.text : ''; el.title = c ? c.text : '';
+}
+function rectAt(p) {   // 本文の p 文字目が、執筆欄のどこに描かれているか。位置は、本文と同じ組みの下敷きで測る
+  const keys = S.text.split('\n'); syncParas(backdrop, bd, keys);
+  let i = 0, o = 0; while (i < keys.length - 1 && o + keys[i].length < p) o += keys[i++].length + 1;
+  const node = bd.divs[i].firstChild, r = new Range(), at = Math.max(0, p - o);
+  if (node && node.nodeType === 3) { r.setStart(node, Math.min(at, node.length - 1)); r.setEnd(node, Math.min(at + 1, node.length)); } else r.selectNode(bd.divs[i]);
+  syncScroll();
+  return r.getBoundingClientRect();
+}
+function topPos() {   // 執筆欄の先頭に見えている文字の位置 p と、欄の端からその字までの距離 off
+  const keys = S.text.split('\n'); syncParas(backdrop, bd, keys); syncScroll();
+  const i = firstSeen(ta, bd.divs), node = bd.divs[i].firstChild, b = ta.getBoundingClientRect(), v = isVert(), r = new Range();
+  let p = 0; for (let k = 0; k < i; k++) p += keys[k].length + 1;
+  if (node && node.nodeType === 3) {   // 段落の中で、先頭に見えている字を探す
+    let lo = 0, hi = node.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; r.setStart(node, m); r.setEnd(node, m + 1); const q = r.getBoundingClientRect(); if (v ? q.left < b.right : q.bottom > b.top) hi = m; else lo = m + 1; }
+    p += lo;
+  }
+  const q = rectAt(p);
+  return { p, off: Math.max(0, v ? b.right - q.right : q.top - b.top) };
+}
+function seeAt(an) {   // topPos() で控えた場所を、執筆欄の先頭に戻す
+  if (!an.p) { ta.scrollTop = ta.scrollLeft = 0; return syncScroll(); }   // 冒頭は冒頭へ（端の余白は、縦書きと横書きで違うので）
+  const q = rectAt(Math.min(an.p, S.text.length)), b = ta.getBoundingClientRect();
+  if (isVert()) ta.scrollLeft -= (b.right - q.right) - an.off; else ta.scrollTop += (q.top - b.top) - an.off;
+  syncScroll();
+}
+function showAt(s, e, quiet) {   // 執筆画面で本文の s〜e を選び、見える位置まで送る。quiet なら原稿にカーソルを移さない
+  setView('edit'); if (!quiet) ta.focus({ preventScroll: true }); ta.setSelectionRange(s, e);
+  const a = rectAt(s), b = ta.getBoundingClientRect();
+  if (isVert()) ta.scrollLeft += (a.left + a.right) / 2 - (b.left + b.right) / 2;
+  else ta.scrollTop += a.top - b.top - ta.clientHeight / 3;
+  syncScroll();
+}
+/* ファイルを開いたら、本文の末尾を表示して、続きを書けるようにする。
+   ただし、画面を読み込み直したとき（ブラウザの再読み込みや、タブの復帰）に同じファイルが開いたなら、見ていた場所に戻す。
+   そのために、画面を離れるときに場所を控えておく（このタブの中だけで覚える） */
+const SEEN = 'suinote.seen';
+let seen = null; try { seen = JSON.parse(sessionStorage.getItem(SEEN)); } catch (e) {}
+function saveSeen() {
+  if (!S.text) return;
+  try { sessionStorage.setItem(SEEN, JSON.stringify({ name: S.fileName, caret: ta.selectionStart, an: ta.offsetHeight ? topPos() : null, split: S.split, ref: (r => r ? { i: r.idx, off: r.off } : null)(S.split && refAnchor()) })); } catch (e) {}
+}
+window.addEventListener('pagehide', saveSeen);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveSeen(); });
+function toEnd() {
+  const m = seen, n = S.text.length; seen = null;
+  if (!n) return;
+  if (!m || m.name !== S.fileName) return showAt(n, n, coarse.matches);
+  const c = Math.min(m.caret, n);
+  if (m.split) { setView('edit'); setSplit(true); }   // 分割表示と、参照側で見ていた場所も戻す
+  setTimeout(() => { const d = m.split && m.ref && rf.divs[m.ref.i]; if (d) { bringTo(ref, d, m.ref.off); drawBar(); } });
+  if (m.an) { setView('edit'); if (!coarse.matches) ta.focus({ preventScroll: true }); ta.setSelectionRange(c, c); seeAt(m.an); } else showAt(c, c, coarse.matches);
+}
+/* 冒頭・末尾へ。執筆画面ではカーソルも移す */
+function jumpEnd(end) {
+  const el = scroller(), p = end ? S.text.length : 0;
+  if (el === ta) { if (!coarse.matches) ta.focus({ preventScroll: true }); ta.setSelectionRange(p, p); }
+  el.scrollTop = end ? el.scrollHeight : 0; el.scrollLeft = end && isVert() ? -el.scrollWidth : 0;
+  if (el === ta) syncScroll();
+}
+function jumpTo(c) {
+  setView('edit'); setActive(c.id);
+  if (c.kind === 'anchor') showAt(c.start, c.end, coarse.matches);   // タッチ端末では、読むたびにキーボードが出ないようにする（場所は印の色でわかる）
+}
+
+/* ============ コメント ============ */
+function openComposer(kind, editId) {
+  let cp;
+  if (editId) {
+    const c = S.comments.find(x => x.id === editId);
+    cp = { kind: c.kind, editId, start: c.start, end: c.end, quote: c.quote }; $('#ctext').value = c.text;
+  } else if (kind === 'anchor') {
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    if (S.view !== 'edit' || s === e) { toast('執筆画面で、コメントを付けたい箇所を範囲選択してください'); return; }
+    cp = { kind, start: s, end: e, quote: S.text.slice(s, e) }; $('#ctext').value = '';
+  } else { cp = { kind: 'global' }; $('#ctext').value = ''; }
+  S.composer = cp; setTab('c');
+  $('#cq').textContent = cp.kind === 'anchor' ? cp.quote : '文書全体へのコメント';
+  $('#cOk').textContent = editId ? '更新' : '追加';
+  $('#composer').classList.add('show'); renderBackdrop(); $('#ctext').focus();
+}
+function closeComposer() {
+  const back = S.view === 'edit' && $('#composer').contains(document.activeElement);   // コメント欄から閉じたときは、原稿にカーソルを戻す
+  S.composer = null; $('#composer').classList.remove('show'); renderBackdrop();
+  if (back) ta.focus({ preventScroll: true });
+  reside();
+}
+const newCid = () => 'c' + (S.comments.reduce((mx, c) => Math.max(mx, parseInt(String(c.id).replace(/\D/g, ''), 10) || 0), 0) + 1);
+function submitComposer() {
+  const cp = S.composer, text = $('#ctext').value.trim();
+  if (!cp) return;
+  if (!text) { toast('コメントを入力してください'); return; }
+  let id = cp.editId;
+  if (id) S.comments.find(c => c.id === id).text = text;
+  else {
+    id = newCid();
+    S.comments.push({ id, kind: cp.kind, start: cp.start || 0, end: cp.end || 0, quote: cp.quote || '', text, created: isoNow(), resolved: false });
+    if (S.filter === 'done') { S.filter = 'open'; $('#cFilter').value = 'open'; }
+  }
+  S.active = id; closeComposer(); touch(); renderComments();
+}
+function renderComments() {
+  const show = c => S.filter === 'all' || (S.filter === 'open') === !c.resolved;
+  const g = S.comments.filter(c => c.kind === 'global' && show(c));
+  const a = S.comments.filter(c => c.kind === 'anchor' && show(c)).sort((x, y) => x.start - y.start || x.end - y.end);
+  const sheet = new Map();   // 箇所コメントが原稿用紙の何枚目にあるか。本文を 1 回たどって求める
+  { sheets(); let pos = 0, li = 0, i = 0; for (const line of S.text.split('\n')) { const end = pos + line.length + 1; while (i < a.length && a[i].start < end) { sheet.set(a[i], sheetOf(li, line.slice(0, Math.max(0, a[i].start - pos)))); i++; } pos = end; li++; } }
+  const card = c => {
+    const lost = c.kind === 'anchor' && c.end <= c.start;
+    return `<article class="card cm${c.resolved ? ' done' : ''}${c.id === S.active ? ' on' : ''}" data-id="${c.id}" tabindex="0">`
+      + (c.kind === 'anchor' ? `<div class="q${lost ? ' lost' : ''}">${esc(c.quote)}</div>` : '')
+      + `<div class="tx">${esc(c.text)}</div><div class="meta">`
+      + (c.kind === 'anchor' ? `<span class="tag">${lost ? '対象箇所は削除済み' : `${nf(sheet.get(c) || 1)}枚目`}</span>` : '')
+      + (c.resolved ? '<span class="tag">解決済み</span>' : '') + `<span>${fmtDate(c.created)}</span><span class="sp"></span>`
+      + `<button class="ghost" data-act="res">${c.resolved ? '未解決に戻す' : '解決'}</button><button class="ghost" data-act="edit">編集</button><button class="ghost" data-act="del">削除</button></div></article>`;
+  };
+  let h = '';
+  if (g.length) h += `<h3>全体コメント（${g.length}）</h3>` + g.map(card).join('');
+  if (a.length) h += `<h3>箇所コメント（${a.length}）</h3>` + a.map(card).join('');
+  if (!h) h = `<div class="empty">${S.comments.length ? '該当するコメントはありません' : 'コメントはまだありません'}</div>`;
+  $('#cList').innerHTML = h;
+  const open = S.comments.filter(c => !c.resolved).length;
+  $('#tC').textContent = `コメント${S.comments.length ? `（未解決 ${open} / ${S.comments.length}）` : ''}`;
+  sideLabel(); renderCm();
+}
+const sideLabel =() => { $('#sideOpen').textContent = `コメント（未解決 ${S.comments.filter(c => !c.resolved).length}）・版（${S.versions.length}）`; };
+$('#cList').addEventListener('keydown', ev => {   // カードにフォーカスして Enter：その箇所へ移る（クリックと同じ）
+  if (ev.key === 'Enter' && ev.target.classList.contains('card')) jumpTo(S.comments.find(x => x.id === ev.target.dataset.id));
+});
+$('#cList').addEventListener('click', ev => {
+  const el = ev.target.closest('.card'); if (!el) return;
+  const c = S.comments.find(x => x.id === el.dataset.id); if (!c) return;
+  const act = ev.target.dataset.act;
+  if (act === 'res') { c.resolved = !c.resolved; touch(); renderComments(); renderBackdrop(); }
+  else if (act === 'edit') openComposer(c.kind, c.id);
+  else if (act === 'del') { if (confirm('このコメントを削除しますか？')) { S.comments = S.comments.filter(x => x !== c); if (S.active === c.id) S.active = null; touch(); renderComments(); renderBackdrop(); } }
+  else jumpTo(c);
+});
+
+/* ============ 版 ============ */
+const curStats = () => diffStats(diffText(latest().text, S.text, 500));   // 最新の版 → 編集中
+const statHtml = st => (st.add || st.del) ? `<span class="a">+${nf(st.add)}</span> <span class="d">−${nf(st.del)}</span>` : '変更なし';
+function addVersion(label, text = S.text, created = isoNow()) {
+  const id = S.versions.reduce((mx, v) => Math.max(mx, v.id), 0) + 1;
+  S.versions.push({ id, created, label: label || '', text });
+  ensureBlock(S.versions, S.versions.length - 1);
+  touch(); return id;
+}
+async function snapshot() {
+  const last = latest();
+  if (last && last.text === S.text) { toast(`v${last.id} から変更がないため、記録しませんでした`); return; }
+  const id = addVersion($('#vLabel').value.trim());
+  $('#vLabel').value = ''; renderVersions(); renderDelta(); fillDiffSelects();
+  if (S.view === 'edit') ta.focus({ preventScroll: true });   // すぐ続きを書けるように
+  reside();
+  // 版を記録したら、ファイルにも書き込む（記録しただけで保存を忘れ、閉じて失うことがないように）。保存先が未定なら記録だけ
+  if (S.handle && await saveFile(false, false, `v${id} として記録し、ファイルに保存しました`)) return;
+  if ($('#note').hidden) note(`v${id} として記録しました。ファイルへの保存はまだです`, false, [['保存する', () => saveFile(false)]]);   // 見落とさないよう、消えない行で知らせる
+}
+function renderVersions() {
+  const last = latest();
+  let h = '';
+  if (!S.versions.length) h = '<div class="empty">版はまだありません。<br>区切りのよいところで「記録」を押すと、<br>その時点の本文を残せます。</div>';
+  else {
+    h += '<article class="card" id="vCur"></article>';
+    for (let i = S.versions.length - 1; i >= 0; i--) {
+      const v = S.versions[i], prev = S.versions[i - 1];
+      h += `<article class="card" data-id="${v.id}"><div class="vhead"><span class="vno">v${v.id}</span><span class="vlabel">${esc(v.label) || '<span style="color:var(--sub)">（メモなし）</span>'}</span><button class="ghost" data-act="memo">メモを編集</button></div>`
+        + `<div class="meta"><span>${fmtDate(v.created)}</span>・<span>${nf(v.chars != null ? v.chars : chars(v.text))}字</span>${prev && v.add != null ? `・<span class="stat">${statHtml(v)}</span>` : ''}${v.broken ? '<span class="tag">データ破損</span>' : ''}</div>`
+        + `<div class="meta">${prev ? `<button class="ghost" data-act="cmp" data-a="${prev.id}" data-b="${v.id}">前の版と比較</button>` : ''}`
+        + `<button class="ghost" data-act="cmp" data-a="${v.id}" data-b="cur">編集中と比較</button><span class="sp"></span>`
+        + `<button class="ghost" data-act="restore">復元</button><button class="ghost" data-act="del">削除</button></div></article>`;
+    }
+  }
+  $('#vList').innerHTML = h;
+  $('#tV').textContent = `版${S.versions.length ? `（${S.versions.length}）` : ''}`;
+  sideLabel();
+}
+$('#vList').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  const act = b.dataset.act;
+  if (act === 'cmp') { S.dFrom = b.dataset.a; S.dTo = b.dataset.b; setView('diff'); return; }
+  const id = +b.closest('.card').dataset.id, v = S.versions.find(x => x.id === id);
+  if (act === 'memo') {   // メモをその場で直す。Enter か欄の外をクリックで確定、Esc で取り消し
+    const inp = Object.assign(document.createElement('input'), { type: 'text', maxLength: 80, value: v.label });
+    inp.setAttribute('aria-label', `v${id} のメモ`); inp.style.width = '100%';
+    let end = false;
+    const fin = ok => {
+      if (end) return; end = true;
+      const t = inp.value.trim();
+      if (ok && t !== v.label) { v.label = t; blkCache.delete(v); ensureBlock(S.versions, S.versions.indexOf(v)); touch(); }
+      renderVersions(); renderDelta(); if (S.view === 'diff') fillDiffSelects();
+    };
+    inp.onkeydown = e => { if (e.isComposing) return; if (e.key === 'Enter') fin(true); else if (e.key === 'Escape') fin(false); };
+    inp.onblur = () => fin(true);
+    b.closest('.card').querySelector('.vlabel').replaceChildren(inp); inp.focus(); inp.select();
+  } else if (act === 'restore') {
+    if (v.text === S.text) { toast('編集中の本文と同じ内容です'); return; }
+    const last = latest(), unsaved = last.text !== S.text;
+    if (!confirm(`v${id} の内容を本文に復元します。` + (unsaved ? '\n現在の本文は「復元前の自動記録」として版に残します。' : ''))) return;
+    if (unsaved) addVersion(`復元前の自動記録（v${id} を復元）`);
+    replaceText(v.text); setView('edit'); toast(`v${id} を復元しました`);
+  } else if (act === 'del') {
+    if (!confirm(`v${id}${v.label ? `「${v.label}」` : ''}（${fmtDate(v.created)}）を削除しますか？（元に戻せません）`)) return;
+    const at = S.versions.indexOf(v);
+    S.versions.splice(at, 1);
+    if (at < S.versions.length) ensureBlock(S.versions, at);   // 次の版を、ひとつ前の版との差分に付け替える
+    if (String(S.dFrom) === String(id)) S.dFrom = 'cur';
+    if (String(S.dTo) === String(id)) S.dTo = 'cur';
+    touch(); renderVersions(); renderDelta(); if (S.view === 'diff') renderDiff();
+  }
+});
+
+/* ============ 差分ペイン ============ */
+function fillDiffSelects() {
+  const opts = (ext ? '<option value="ext">ファイル上の内容（ほかのアプリで更新）</option>' : '') + '<option value="cur">編集中の本文</option>' + S.versions.slice().reverse().map(v =>
+    `<option value="${v.id}">v${v.id} ${esc(v.label).slice(0, 30)}（${fmtDate(v.created).slice(5)}）</option>`).join('');
+  for (const [el, key] of [[$('#dFrom'), 'dFrom'], [$('#dTo'), 'dTo']]) { el.innerHTML = opts; el.value = String(S[key]); if (el.value !== String(S[key])) { S[key] = 'cur'; el.value = 'cur'; } }
+}
+function buildRows(ops) {
+  const rows = []; let cur = { p: [], chg: false }, g = -1, prevEq = true;
+  for (const [op, s] of ops) {
+    if (op === 0) {
+      s.split('\n').forEach((part, i) => {
+        if (i > 0) { rows.push(cur); cur = { p: [], chg: false }; }
+        if (part) cur.p.push([0, part]);
+      });
+      prevEq = true;
+    } else { if (prevEq) g++; prevEq = false; cur.p.push([op, s, g]); cur.chg = true; }
+  }
+  rows.push(cur);
+  return { rows, groups: g + 1 };
+}
+const pieceHtml = ([op, s, g]) => op === 0 ? esc(s)
+  : `<${op < 0 ? 'del' : 'ins'} data-g="${g}">${esc(s).replace(/\n/g, '<span class="nl">↵</span>\n')}</${op < 0 ? 'del' : 'ins'}>`;
+function rowHtml(r) {
+  const c = r.chg ? ' chg' : '';
+  if (S.dMode === 'inline') return `<div class="row${c}">${r.p.map(pieceHtml).join('')}</div>`;
+  return `<div class="row2${c}"><div class="cell">${r.p.filter(p => p[0] <= 0).map(pieceHtml).join('')}</div><div class="cell">${r.p.filter(p => p[0] >= 0).map(pieceHtml).join('')}</div></div>`;
+}
+function renderDiff() {
+  fillDiffSelects();
+  const body = $('#diffBody');
+  body.className = S.dMode === 'side' ? 'side' : '';
+  S.dCur = -1; S.dOps = null;
+  $('#dEdit').hidden = true; $('#dPrev').disabled = $('#dNext').disabled = true;
+  if (S.dFrom === S.dTo) {
+    S.dGroups = 0; $('#dStat').textContent = '';
+    body.innerHTML = `<div class="empty">${S.versions.length ? '比較元と比較先に、別々の版を選んでください。' : '版がまだありません。<br>「版を記録」で現在の本文を版として残すと、それ以降の変更を文字単位で確認できます。'}</div>`;
+    return;
+  }
+  const a = verText(S.dFrom), b = verText(S.dTo);
+  diffCut = false;
+  const ops = diffText(a, b), st = diffStats(ops), { rows, groups } = buildRows(ops);
+  S.dRows = rows; S.dGroups = groups; S.dOps = ops;
+  $('#dEdit').hidden = !groups || (S.dFrom !== 'cur' && S.dTo !== 'cur');   // 編集中の本文との比較なら、変更の場所を執筆画面で開ける
+  $('#dPrev').disabled = $('#dNext').disabled = !groups;
+  // 集計は 1 行に収まるよう短く（増減は画面下の表示と同じ書き方）。字数はマウスを乗せると出る
+  $('#dStat').innerHTML = groups ? `${statHtml(st)}　変更 <span id="dPos"></span>${groups} か所` : '';
+  $('#dStat').title = `${nf(chars(a))}字 → ${nf(chars(b))}字`;
+  if (!groups) {
+    body.innerHTML = `<div class="empty">${S.dFrom === 'ext' || S.dTo === 'ext' ? '本文に違いはありません。<br>ほかのアプリで変わったのは、コメントか版の記録だけです。' : '2 つの版に違いはありません。'}</div>`;
+    return;
+  }
+  const name = id => id === 'cur' ? '編集中の本文' : id === 'ext' ? 'ファイル上の内容' : 'v' + id;
+  let h = diffCut ? '<div class="cut">差分の計算を途中で打ち切りました。大きな書き換えは、まとめて表示しています。</div>' : '';
+  h += S.dMode === 'side' ? `<div class="colhead"><span>${name(S.dFrom)}</span><span>${name(S.dTo)}</span></div>` : '';
+  const vis = rows.map((r, i) => !S.dOnly || r.chg || (rows[i-1] && rows[i-1].chg) || (rows[i+1] && rows[i+1].chg));
+  for (let i = 0; i < rows.length;) {
+    if (vis[i]) { h += rowHtml(rows[i++]); continue; }
+    let j = i; while (j < rows.length && !vis[j]) j++;
+    const n = rows.slice(i, j).filter(r => r.p.length).length;
+    if (n <= 1) { for (let k = i; k < j; k++) h += rowHtml(rows[k]); }
+    else h += `<button class="gap" data-from="${i}" data-to="${j}">変更のない ${n} 段落を表示</button>`;
+    i = j;
+  }
+  body.innerHTML = h; body.scrollTop = 0; body.scrollLeft = 0;
+}
+$('#diffBody').addEventListener('click', ev => {
+  const b = ev.target.closest('.gap'); if (!b) return;
+  b.outerHTML = S.dRows.slice(+b.dataset.from, +b.dataset.to).map(rowHtml).join('');
+});
+function changeRange(g) {   // 差分の g 番目の変更が、編集中の本文のどこにあたるか。編集中の本文との比較でなければ null
+  const side = S.dTo === 'cur' ? 1 : S.dFrom === 'cur' ? -1 : 0;
+  if (!side || !S.dOps) return null;
+  let pos = 0, k = -1, eq = true, s = -1, e = -1;
+  for (const [op, t] of S.dOps) {
+    if (op === 0) { if (k === g) break; eq = true; pos += t.length; continue; }
+    if (eq) k++; eq = false;
+    if (k === g && s < 0) s = pos;
+    if (op === side) pos += t.length;
+    if (k === g) e = pos;
+  }
+  return s < 0 ? null : [s, e];
+}
+function openChange(g = Math.max(S.dCur, 0), sel = true) {   // 変更の場所を執筆画面で開く。sel なら変わった部分を選ぶ
+  const r = changeRange(g);
+  if (r) showAt(r[0], sel ? r[1] : r[0]); else setView('edit');
+}
+$('#diffBody').addEventListener('dblclick', ev => {
+  const el = ev.target.closest('[data-g]');
+  if (el && changeRange(+el.dataset.g)) openChange(+el.dataset.g);
+});
+function redrawDiff() {   // 表示の形式だけを変えたとき：見ていた変更の位置に戻る
+  const at = S.dCur;
+  renderDiff();
+  if (at >= 0) { S.dCur = at - 1; diffJump(1); }
+}
+function diffJump(d) {
+  if (!S.dGroups) return;
+  const to = S.dCur < 0 ? (d > 0 ? 0 : S.dGroups - 1) : (S.dCur + d + S.dGroups) % S.dGroups;
+  if (S.dCur >= 0 && S.dGroups > 1 && to === (d > 0 ? 0 : S.dGroups - 1)) toast(d > 0 ? '最後の変更まで見ました。最初の変更に戻ります' : '最初の変更です。最後の変更に移ります');
+  S.dCur = to; $('#dPos').textContent = `${to + 1} / `;
+  document.querySelectorAll('#diffBody .cur').forEach(e => e.classList.remove('cur'));
+  const els = document.querySelectorAll(`#diffBody [data-g="${S.dCur}"]`);
+  els.forEach(e => e.classList.add('cur'));
+  if (els[0]) els[0].scrollIntoView({ block: 'center' });
+}
+
+/* ============ 画面全体 ============ */
+function renderHead() {
+  const f = $('#fname'), st = $('#saveState'); f.textContent = f.title = S.fileName;
+  const text = S.dirty ? '未保存の変更あり' : S.savedAt ? `保存済み ${S.savedAt}` : S.handle ? '' : 'まだファイルに保存していません';
+  if (st.textContent !== text) st.textContent = text;   // 変わったときだけ書き換える（読み上げが打鍵のたびに繰り返されないように）
+  st.classList.toggle('dirty', S.dirty); document.body.classList.toggle('dirty', S.dirty);
+  // 外部更新の案内：手元に未保存の変更があるときは、何も失わない「版に残して読み込み直す」を主のボタンにする
+  $('#extLoad').classList.toggle('primary', !S.dirty); $('#extKeepLoad').classList.toggle('primary', S.dirty);
+  $('#extHint').textContent = S.dirty ? '未保存の変更があります。「手元を版に残して読み込み直す」なら、手元の本文も版として残ります' : '';
+  $('#extChip').hidden = !(ext && $('#ext').hidden);
+  document.title = (S.dirty ? '● ' : '') + S.fileName + ' - 推敲ノート';
+}
+function renderStatus() {
+  $('#sChars').textContent = `本文 ${nf(count(stripRuby(S.text)))}字`;
+  const n = document.activeElement === ta ? count(S.text.slice(ta.selectionStart, ta.selectionEnd)) : 0;
+  $('#sSel').textContent = n ? `選択 ${nf(n)}字` : '';
+  // 枚数はプレビューと同じ組み方で数える。執筆中は、カーソルが何枚目にあるかも出す
+  const at = document.activeElement === ta && S.view === 'edit' && sh.n ? `（${nf(sheetAt(ta.selectionStart))}枚目）` : '';
+  $('#sPages').textContent = `原稿用紙 ${nf(Math.ceil(sh.n / 20))}枚${at}`;
+  drawBar();
+}
+function renderDelta() {
+  sheets(); renderStatus();
+  const last = latest();
+  if (!last) { $('#sDelta').textContent = '版は未記録'; return; }
+  const st = curStats(), chg = st.add || st.del;
+  $('#sDelta').innerHTML = `v${last.id} から ` + statHtml(st);
+  const el = $('#vCur');
+  if (el) el.innerHTML = `<div class="vhead"><span class="vno">編集中</span><span class="vlabel stat">${chg ? `v${last.id} から ` + statHtml(st) : `v${last.id} と同じ内容`}</span></div>`
+    + `<div class="meta"><span>${nf(chars(S.text))}字</span><span class="sp"></span>${chg ? `<button class="ghost" data-act="cmp" data-a="${last.id}" data-b="cur">差分を見る</button>` : ''}</div>`;
+}
+function renderAll() { renderHead(); renderBackdrop(); renderRef(); renderStatus(); renderComments(); renderVersions(); renderDelta(); if (S.view === 'diff') renderDiff(); else if (S.view === 'prev') renderPreview(); }
+function setSide(on, auto) {   // 右の欄（コメント・版）を開く／畳む。auto は、畳んであった欄を操作のために一時的に開いたとき
+  const side = $('aside'), open = !document.body.classList.contains('noside'), inside = side.contains(document.activeElement);
+  (narrow.matches ? f => f() : hold)(() => {   // スマートフォンでは欄が原稿の上に重なるだけなので、組みは変わらない
+    document.body.classList.toggle('noside', !on); if (!narrow.matches) pref('side', on ? '' : '0'); S.autoSide = !!auto;   // スマートフォンでの開閉は覚えない（いつも畳んだ状態から始める）
+    fitVert();
+  });
+  renderCm(); veil();
+  if (!narrow.matches || on === open) return;   // スマートフォンでは欄が画面を覆うので、フォーカスも欄と一緒に動かす
+  if (on) { if (!side.contains(document.activeElement)) $(S.tab === 'v' ? '#tV' : '#tC').focus({ preventScroll: true }); }
+  else if (inside) $('#tList').focus({ preventScroll: true });
+}
+/* スマートフォンで、メニューや欄が画面を覆っているあいだ、後ろの画面をキー操作と読み上げの対象から外す */
+function veil() {
+  const menu = document.body.classList.contains('more'), over = menu || (narrow.matches && !document.body.classList.contains('noside'));
+  for (const q of ['header', 'footer', '#editPane', '#refPane', '#prevPane', '#diffPane']) $(q).inert = over;
+  $('aside').inert = menu;
+}
+const reside = () => { if (S.autoSide) setSide(false); };   // 一時的に開いた欄を、用が済んだら畳み直す
+function setTab(t) {
+  S.tab = t; if (document.body.classList.contains('noside')) setSide(true, true);
+  $('#tC').setAttribute('aria-selected', t === 'c'); $('#tV').setAttribute('aria-selected', t === 'v');
+  $('#tC').tabIndex = t === 'c' ? 0 : -1; $('#tV').tabIndex = t === 'v' ? 0 : -1;   // Tab キーで止まるのは選んでいるタブだけ。もう一方へは ←→ で移る
+  $('#pC').classList.toggle('show', t === 'c'); $('#pV').classList.toggle('show', t === 'v');
+}
+function setView(v) {
+  if (v === 'diff' && S.view !== 'diff' && S.dFrom === 'cur' && S.dTo === 'cur' && S.versions.length) {
+    const last = latest();
+    if (last.text !== S.text || S.versions.length < 2) { S.dFrom = last.id; S.dTo = 'cur'; }
+    else { S.dFrom = S.versions[S.versions.length - 2].id; S.dTo = last.id; }
+  }
+  S.view = v;
+  if (narrow.matches) setSide(false);   // スマートフォンでは、欄が画面を覆っているので畳んで見せる
+  document.body.classList.toggle('diff', v === 'diff'); document.body.classList.toggle('prev', v === 'prev');
+  document.body.classList.toggle('split', S.split && v === 'edit');
+  $('#vEdit').setAttribute('aria-pressed', v === 'edit'); $('#vDiff').setAttribute('aria-pressed', v === 'diff'); $('#vPrev').setAttribute('aria-pressed', v === 'prev');
+  fitVert();
+  if (v === 'diff') renderDiff(); else if (v === 'prev') renderPreview(); else renderBackdrop();
+  drawBar();
+}
+
+/* ============ ファイル入出力 ============ */
+const FTYPES = [{ description: 'テキスト / Markdown', accept: { 'text/plain': ['.md', '.txt'] } }];
+/* タッチ操作の端末（Android など）では、種類で絞らない。端末の選択画面が .md を選べなくすることがあるため */
+const ftypes = () => coarse.matches ? {} : { types: FTYPES };
+const okToDiscard = what => !S.dirty || confirm(`保存していない変更があります。\n破棄して、${what}か？`);   // what は「新しい文書を作ります」など、これから行うこと
+/* 消えないお知らせ（保存の失敗、復元など）。閉じるか、次に文書を開く・保存するまで残す。text を省くと消す */
+function note(text, warn, btns = []) {
+  const el = $('#note'); if (!text && el.hidden) return;
+  el.hidden = !text; el.classList.toggle('warn', !!warn);
+  $('#noteText').textContent = text || ''; $('#noteText').title = '';
+  $('#noteBtns').replaceChildren(...btns.map(([label, fn]) => Object.assign(document.createElement('button'), { textContent: label, onclick: fn })));
+  fitVert();
+}
+const WHY = {   // ブラウザが返すエラーの種類 → 利用者に伝える原因
+  NotAllowedError: 'ブラウザからこのファイルを扱う許可が得られませんでした',
+  NoModificationAllowedError: 'ファイルが書き込み禁止になっているか、ほかのアプリで使用中です',
+  InvalidStateError: 'ファイルがほかのアプリで書き換えられたか、使用中です',
+  NotFoundError: 'ファイルが見つかりません（移動または削除された可能性があります）',
+  NotReadableError: 'ファイルを読み取れませんでした（ほかのアプリで使用中の可能性があります）',
+  QuotaExceededError: '保存先の空き容量が足りません',
+};
+function fail(what, e, next) {   // 失敗を、原因と次の手を添えて知らせる。ブラウザの元の文言は、文にマウスを乗せると見られる
+  note(`${what}。${WHY[e.name] || '原因は特定できませんでした'}。${next}`, true);
+  $('#noteText').title = `${e.name}: ${e.message}`;
+}
+const stampOf = f => f.lastModified + ':' + f.size;   // 更新日時とサイズ。ファイルが書き換えられたかどうかの目印
+async function readDoc(file) {
+  const buf = await file.arrayBuffer();
+  let raw, sjis = false;
+  try { raw = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (e) { raw = new TextDecoder('shift_jis').decode(buf); sjis = true; }
+  return { raw, sjis, doc: parseDoc(raw), stamp: stampOf(file) };
+}
+async function openFromFile(file, handle) {
+  const { raw, sjis, doc, stamp } = await readDoc(file);
+  S.crlf = raw.includes('\r\n');
+  loadDoc(doc, file.name, handle); S.stamp = handle ? stamp : null;
+  rememberHandle(handle); $('#resume').hidden = true;
+  bkClear(); toEnd();
+  toast(sjis ? 'Shift_JIS として読み込みました（保存時は UTF-8 になります）' : `${file.name} を開きました`);
+}
+async function openFile() {
+  if (!okToDiscard('ほかのファイルを開きます')) return;
+  if (window.showOpenFilePicker) {
+    try { const [h] = await pick(o => showOpenFilePicker(o)); await openFromFile(await h.getFile(), h); }
+    catch (e) { if (e.name !== 'AbortError') fail('ファイルを開けませんでした', e, 'もう一度「開く」から選び直してください'); }
+  } else {
+    const inp = Object.assign(document.createElement('input'), { type: 'file', accept: coarse.matches ? '' : '.md,.txt,text/plain' });
+    inp.onchange = () => inp.files[0] && openFromFile(inp.files[0], null); inp.click();
+  }
+}
+/* ほかのアプリによる更新の検知。開いた（保存した）ときの目印と、いまのファイルの目印を見比べる。
+   確かめるのは、ウィンドウに戻ったとき・数秒おき・保存の直前。見つけたら案内を出すだけで、本文は勝手に変えない */
+let ext = null;   // 見つけた更新（読み直したファイル上の内容）。なければ null
+function setExt(v) {
+  const was = !!ext; ext = v;
+  $('#ext').hidden = !v;
+  if (v) {   // 何が変わったのかも伝える（本文が同じだと、差分には何も出ないため）
+    const d = v.doc, w = [d.text !== S.text && '本文', cmKey(d) !== cmKey(S) && 'コメント', d.versions.map(sigV) + '' !== S.versions.map(sigV) + '' && '版'].filter(Boolean);
+    $('#extName').textContent = S.fileName; $('#extWhat').textContent = w.length ? `（変わったもの：${w.join('・')}）` : '';
+  }
+  if (was !== !!v) fitVert();
+  renderHead();
+}
+const cmKey = d => JSON.stringify(d.comments.map(c => [c.id, c.text, c.resolved]));   // コメントの内容が同じかどうかを比べるための要約
+function checkExt() {
+  if (!S.handle || !S.stamp) return Promise.resolve();
+  return checkExt.p || (checkExt.p = (async () => {
+    const h = S.handle, f = await h.getFile(), stamp = stampOf(f);
+    if (stamp === S.stamp || (ext && ext.stamp === stamp)) return;
+    const r = await readDoc(f);
+    if (h !== S.handle) return;   // 読んでいるあいだに別のファイルを開いた
+    if (r.raw.replace(/\r\n/g, '\n') === serializeDoc(S)) { S.stamp = stamp; return setExt(null); }   // 中身が手元と同じなら知らせない
+    setExt(r); if (S.view === 'diff') renderDiff();
+  })().catch(() => {}).finally(() => { checkExt.p = null; }));   // 読めないとき（移動・削除など）は、次の機会に確かめ直す
+}
+async function reloadExt(keep) {   // ファイル上の内容を読み込み直す。見ていた位置はなるべく保つ。keep なら手元の本文を版として残す
+  const pos = [ta.scrollTop, ta.scrollLeft, ta.selectionStart], mine = S.text;
+  // 版として残せるのは本文だけ。手元のコメントがファイル上と違うときは、置き換わることを先に伝える
+  if (keep && ext && cmKey(S) !== cmKey(ext.doc) && !confirm('版として残るのは本文だけです。\n手元のコメントは、ファイル上のコメントに置き換わります。読み込み直しますか？')) return;
+  try { await openFromFile(await S.handle.getFile(), S.handle); }
+  catch (e) { return fail('ファイルを読み込み直せませんでした', e, '本文はこの画面に残っています。ファイルの場所を確かめて、もう一度試してください'); }
+  if (keep && mine !== S.text && !(latest() && latest().text === mine)) {
+    const id = addVersion('読み込み直す前の手元の内容', mine);
+    renderAll(); toast(`手元の内容を v${id} として残し、読み込み直しました`);
+  }
+  ta.setSelectionRange(pos[2], pos[2]); [ta.scrollTop, ta.scrollLeft] = pos;
+}
+function takeExt() {   // ほかのアプリがファイルに足したコメントと版を、手元へ取り込む。取り込んだ数 [コメント, 版] を返す
+  const mine = baseOf(S); let nc = 0, nv = 0;
+  for (const v of ext.doc.versions) if (!S.base.v.has(sigV(v)) && !mine.v.has(sigV(v))) { addVersion(v.label, v.text, v.created); nv++; }
+  for (const c of ext.doc.comments) if (!S.base.c.has(sigC(c)) && !mine.c.has(sigC(c))) {
+    const p = c.kind === 'anchor' && c.quote ? S.text.indexOf(c.quote) : -1;   // 位置は引用文で合わせ直す。見つからなければ「対象箇所は削除済み」として残す
+    S.comments.push({ ...c, id: newCid(), start: Math.max(p, 0), end: p < 0 ? 0 : p + c.quote.length }); nc++;
+  }
+  return [nc, nv];
+}
+async function saveFile(as, force, done = '保存しました') {   // 保存できたら true を返す
+  if (!as && !force) {
+    await checkExt();
+    if (ext && !confirm(`「${S.fileName}」は、ほかのアプリで更新されています。\n手元の内容で上書きしますか？\n（ファイル上の本文は版として残し、ファイル上で増えたコメントと版は取り込みます）`)) return false;
+  }
+  // 外部で更新されたファイルを上書きするときは、ファイル上にしかないものを失わないようにする。
+  // 本文は版として残し（あとから差分の確認と復元ができる）、増えていたコメントと版は手元に取り込む
+  if (!as && ext) {
+    if (ext.doc.text !== S.text && !(latest() && latest().text === ext.doc.text)) done = `ファイル上の内容を v${addVersion('上書き前のファイル上の内容', ext.doc.text)} として残し、手元の内容で保存しました`;
+    const [nc, nv] = takeExt();
+    if (nc || nv) done += `（ファイル上で増えていたコメント ${nc} 件・版 ${nv} 個も取り込みました）`;
+    renderComments(); renderVersions(); renderDelta();
+  }
+  let data = serializeDoc(S);
+  if (S.crlf) data = data.replace(/\n/g, '\r\n');
+  if (window.showSaveFilePicker) {
+    try {
+      if (as || !S.handle) { S.handle = await pick(o => showSaveFilePicker(o), { suggestedName: S.fileName }); S.fileName = S.handle.name; }
+      const w = await S.handle.createWritable(); await w.write(data); await w.close();
+      const stamp = stampOf(await S.handle.getFile()); setExt(null); S.stamp = stamp; if (S.view === 'diff') renderDiff();
+    } catch (e) {
+      if (e.name !== 'AbortError') fail('保存できませんでした', e, '本文はこの画面に残っています。「別名で保存」で別の場所に保存できます');
+      return false;
+    }
+  } else {
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([data], { type: 'text/plain;charset=utf-8' })), download: S.fileName });
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  clearTimeout(touch.t); S.dirty = false; S.savedAt = new Date().toTimeString().slice(0, 5); S.base = baseOf(S);
+  bkClear(); note();
+  rememberHandle(S.handle);
+  renderHead(); toast(done);
+  return true;
+}
+function newDoc() {
+  if (!okToDiscard('新しい文書を作ります')) return;
+  S.crlf = false; loadDoc({ text: '', comments: [], versions: [] }, '無題.md', null);
+  bkClear();
+  ta.focus();
+}
+
+/* ============ イベント ============ */
+$('#bNew').onclick = newDoc; $('#bOpen').onclick = openFile;
+$('#bSave').onclick = () => saveFile(false); $('#bSaveAs').onclick = () => saveFile(true);
+$('#bSnap').onclick = () => { setTab('v'); $('#vLabel').focus(); };   // メモ欄へ。Enter か「記録」で記録する
+$('#vAdd').onclick = snapshot;
+$('#vLabel').addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') snapshot(); else if (e.key === 'Escape') { ta.focus({ preventScroll: true }); reside(); }   // Esc：記録せずに原稿へ戻る
+});
+$('#vEdit').onclick = () => S.view === 'diff' && S.dCur >= 0 ? openChange(S.dCur, false) : setView('edit');   // 差分で見ていた変更があれば、その場所へ戻る
+$('#dEdit').onclick = () => openChange(); $('#sCm').onclick = () => setSide(true); $('#vDiff').onclick = () => setView('diff'); $('#vPrev').onclick = () => setView('prev');
+$('#bRuby').onclick = insertRuby;
+$('#bTop').onclick = () => jumpEnd(false); $('#bEnd').onclick = () => jumpEnd(true);
+/* ---- タッチ端末用のスクロールバー。いま見ている欄（執筆・プレビュー・差分）の位置を示し、つかんで動かせる。
+   分割表示の参照側にも、同じものをもう 1 本（#rbar）出す ---- */
+const sbar = $('#sbar'), rbar = $('#rbar'), scroller = () => S.view === 'prev' ? $('#pv') : S.view === 'diff' ? $('#diffBody') : ta;
+const BAR_MIN = 72;   // 棒の長さの下限（px）。本文が長くても、これより短くしない
+function drawBar() {
+  if (!coarse.matches) return;
+  const v = isVert();
+  for (const [bar, el] of [[sbar, scroller()], [rbar, document.body.classList.contains('split') ? ref : null]]) {
+    const view = el ? (v ? el.clientWidth : el.clientHeight) : 0, max = el ? (v ? el.scrollWidth : el.scrollHeight) - view : 0;
+    bar.el = el; bar.hidden = max < 8 || !view; if (bar.hidden) continue;
+    const r = el.getBoundingClientRect();
+    const len = Math.max(Math.min(BAR_MIN, view / 2), view * view / (max + view)), track = view - len, pos = (v ? -el.scrollLeft : el.scrollTop) / max;   // 縦書きは右端が先頭
+    bar.classList.toggle('v', v); bar.k = max / track;   // 棒を 1px 動かしたときに送る量
+    Object.assign(bar.style, v ? { left: r.right - len - pos * track + 'px', top: r.bottom - 28 + 'px', width: len + 'px', height: '28px' }
+      : { left: r.right - 28 + 'px', top: r.top + pos * track + 'px', width: '28px', height: len + 'px' });
+  }
+}
+for (const bar of [sbar, rbar]) {
+  bar.onpointerdown = e => {
+    const el = bar.el, v = isVert(), at = v ? e.clientX : e.clientY, from = v ? el.scrollLeft : el.scrollTop, k = bar.k;
+    try { bar.setPointerCapture(e.pointerId); } catch (err) {}
+    bar.onpointermove = m => { el[v ? 'scrollLeft' : 'scrollTop'] = from + ((v ? m.clientX : m.clientY) - at) * k; drawBar(); };
+  };
+  bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null; };
+}
+for (const el of [ta, ref, $('#pv'), $('#diffBody')]) el.addEventListener('scroll', drawBar);
+/* ---- スマートフォン用の帯とメニュー ---- */
+$('#tRuby').onclick = insertRuby; $('#tCm').onclick = () => openComposer('anchor');
+$('#tSnap').onclick = () => $('#bSnap').click(); $('#tList').onclick = () => setSide(true);
+$('#mBar').onmousedown = e => e.preventDefault();   // 押しても原稿の選択とキーボードを保つ
+const setMenu = on => {
+  const m = $('#menu'), was = document.body.classList.contains('more'), inside = m.contains(document.activeElement);
+  document.body.classList.toggle('more', on); $('#bMenu').setAttribute('aria-expanded', on); veil();
+  if (on && !was) m.focus({ preventScroll: true });   // 開いたら中へ、閉じたら「メニュー」のボタンへ、フォーカスを移す
+  else if (!on && was && inside) $('#bMenu').focus({ preventScroll: true });
+};
+$('#bMenu').onclick = () => setMenu(!document.body.classList.contains('more')); $('#menuNo').onclick = () => setMenu(false);
+$('#menuBody').onclick = e => { if (e.target.closest('#bNew,#bOpen,#bSaveAs,#bSplit,#bDemo,#bTop,#bEnd')) setMenu(false); };   // 表示の設定は、結果を見ながら続けて変えられるよう開いたままにする
+document.body.addEventListener('click', e => { if (e.target === document.body) setMenu(false); });   // メニューの外側
+function place() {   // 狭い画面では、たまに使う操作（data-m の付いたもの）をメニューへ移す。広くなったら元の場所へ戻す
+  const n = narrow.matches;
+  for (const el of document.querySelectorAll('[data-m]')) {
+    if (n === !!el.ph) continue;
+    if (n) { el.before(el.ph = new Comment()); $('#menuBody').append(el); } else { el.ph.replaceWith(el); el.ph = null; }
+  }
+  if (!n) setMenu(false);
+}
+narrow.onchange = () => { place(); setSide(!narrow.matches && pref('side') !== '0'); };
+const setHang = v => { hangSet = v; sh.text = null; $('#hangSet').value = v; pref('hang', v); renderDelta(); if (S.view === 'prev') renderPreview(); if (refFin) rebuildRef(); };
+$('#hangSet').value = hangSet;
+$('#hangSet').addEventListener('change', e => setHang(e.target.value.replace(/\s/g, '')));
+$('#hangReset').onclick = () => setHang(HANG_DEF);
+async function reopenLast(ask) {   // 前回のファイルを開き直す。ブラウザの許可が要るときは ask=true（ボタン操作の中）で呼ぶ
+  try {
+    if (ask && await lastHandle.requestPermission({ mode: 'readwrite' }) !== 'granted') return;
+    await openFromFile(await lastHandle.getFile(), lastHandle);
+  } catch (e) { $('#resume').hidden = true; fail('前回のファイルを開けませんでした', e, '「開く」から選び直してください'); }
+}
+$('#resumeOpen').onclick = () => { if (okToDiscard('前回のファイルを開きます')) reopenLast(true); };
+$('#resumeNo').onclick = () => { $('#resume').hidden = true; fitVert(); };
+$('#noteNo').onclick = () => note();
+$('#extDiff').onclick = () => { S.dFrom = 'cur'; S.dTo = 'ext'; setView('diff'); };
+$('#extLoad').onclick = () => { if (okToDiscard('ファイル上の内容を読み込みます')) reloadExt(); };
+$('#extKeepLoad').onclick = () => reloadExt(true);
+$('#extKeep').onclick = () => saveFile(false, true);
+$('#extNo').onclick = () => { $('#ext').hidden = true; fitVert(); renderHead(); };   // 案内だけ閉じる。ファイル名の横に印を残し、保存のときにはもう一度確かめる
+$('#extChip').onclick = () => { $('#ext').hidden = false; fitVert(); renderHead(); };
+$('#sideClose').onclick = () => setSide(false); $('#sideOpen').onclick = () => setSide(true);
+window.addEventListener('focus', checkExt);
+setInterval(() => document.hidden || checkExt(), 5000);
+$('#tC').onclick = () => setTab('c'); $('#tV').onclick = () => setTab('v');
+$('.tabs [role=tablist]').addEventListener('keydown', e => {   // タブは ←→（Home / End）で切り替える
+  const other = S.tab === 'c' ? 'v' : 'c', t = { ArrowRight: other, ArrowLeft: other, Home: 'c', End: 'v' }[e.key];
+  if (!t) return;
+  e.preventDefault(); setTab(t); $(t === 'c' ? '#tC' : '#tV').focus();
+});
+$('#cAddSel').onclick = () => openComposer('anchor'); $('#cAddAll').onclick = () => openComposer('global');
+$('#cCancel').onclick = closeComposer; $('#cOk').onclick = submitComposer;
+$('#cFilter').onchange = e => { S.filter = e.target.value; renderComments(); };
+$('#ctext').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submitComposer(); });
+$('#dFrom').onchange = e => { S.dFrom = e.target.value; renderDiff(); };
+$('#dTo').onchange = e => { S.dTo = e.target.value; renderDiff(); };
+$('#dSwap').onclick = () => { [S.dFrom, S.dTo] = [S.dTo, S.dFrom]; renderDiff(); };
+$('#dOnly').onchange = e => { S.dOnly = e.target.checked; redrawDiff(); };
+const setMode = m => { S.dMode = m; $('#mInline').setAttribute('aria-pressed', m === 'inline'); $('#mSide').setAttribute('aria-pressed', m === 'side'); redrawDiff(); };
+$('#mInline').onclick = () => setMode('inline'); $('#mSide').onclick = () => setMode('side');
+$('#dPrev').onclick = () => diffJump(-1); $('#dNext').onclick = () => diffJump(1);
+const setFont = g => {   // g は '' (明朝) か 'gothic'
+  hold(() => { document.documentElement.dataset.font = g; }); pref('font', g);
+  $('#bMin').setAttribute('aria-pressed', !g); $('#bGoth').setAttribute('aria-pressed', !!g);
+};
+$('#bMin').onclick = () => setFont(''); $('#bGoth').onclick = () => setFont('gothic');
+$('#bVert').onclick = () => setVert(true); $('#bHorz').onclick = () => setVert(false);
+$('#fsDown').onclick = () => stepFs(-1); $('#fsUp').onclick = () => stepFs(1); $('#fsNow').onclick = () => stepFs(0);
+$('#bSplit').onclick = () => { setView('edit'); setSplit(!S.split); };
+$('#refSwap').onclick = swapPanes;
+$('#rRaw').onclick = () => setRefFin(false); $('#rFin').onclick = () => setRefFin(true);
+$('#bDemo').onclick = () => { if (okToDiscard('サンプルの文書を開きます')) loadDemo(); };
+document.addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey;
+  const is = c => e.code === "Key" + c.toUpperCase() || e.key.toLowerCase() === c;   // Mac では Option を押すと e.key が記号になるので、キーの位置でも見る
+  if (mod && !e.altKey && is('s')) { e.preventDefault(); saveFile(e.shiftKey); }
+  else if (mod && e.altKey && is('m')) { e.preventDefault(); openComposer('anchor'); }
+  else if (mod && e.altKey && is('b')) { e.preventDefault(); setSide(document.body.classList.contains('noside')); }
+  else if (mod && e.altKey && is('v')) { e.preventDefault(); $('#bSnap').click(); }
+  else if (mod && e.altKey && /^Digit[123]$/.test(e.code)) { e.preventDefault(); [$('#vEdit'), $('#vPrev'), $('#vDiff')][e.code.slice(5) - 1].click(); }
+  else if (S.view === 'diff' && e.altKey && !mod && /^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); diffJump(e.key === 'ArrowDown' ? 1 : -1); }
+  else if (S.view === 'diff' && e.altKey && !mod && e.key === 'Enter' && !$('#dEdit').hidden) { e.preventDefault(); openChange(); }
+  else if (e.altKey && !mod && is('r')) { e.preventDefault(); insertRuby(); }
+  else if (e.key === 'Escape' && S.composer) closeComposer();
+  else if (e.key === 'Escape') setMenu(false);
+});
+window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', async e => {
+  e.preventDefault();
+  const it = e.dataTransfer.items && e.dataTransfer.items[0];
+  if (!it || it.kind !== 'file' || !okToDiscard('このファイルを開きます')) return;
+  const file = it.getAsFile();
+  let h = null;
+  try { if (it.getAsFileSystemHandle) h = await it.getAsFileSystemHandle(); } catch (err) {}
+  openFromFile(file, h && h.kind === 'file' ? h : null);
+});
+
+/* ---- アプリとして使うとき（PWA）。サーバーに置いた場合だけ働き、ファイルを直接開いたときは何もしない ---- */
+let launched = false;   // ファイルを指定して起動した（このときは、前回のファイルを開き直さない）
+if (window.launchQueue) launchQueue.setConsumer(async p => {   // 関連付けた .md / .txt から起動したとき
+  const h = p.files && p.files[0];
+  if (!h) return;
+  launched = true;
+  if (!okToDiscard('このファイルを開きます')) return;
+  try { await openFromFile(await h.getFile(), h); }
+  catch (e) { fail('ファイルを開けませんでした', e, '「開く」から選び直してください'); }
+});
+function registerSW() {
+  if (!navigator.serviceWorker || !/^https?:$/.test(location.protocol)) return;
+  navigator.serviceWorker.register('sw.js').catch(() => {});   // 登録できなくても、ふつうのページとして使える
+  // 新しい版は裏で受け取るだけにして、書いている途中で画面を差し替えない。切り替えるのは次に開いたとき（か、利用者が選んだとき）
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data !== 'suinote:updated') return;
+    const msg = '推敲ノートの新しい版を受け取りました。次に開いたときから使われます';
+    if ($('#note').hidden) note(msg, false, [['いま読み込み直す', () => location.reload()]]);
+    else toast(msg);   // 先に出ている大事なお知らせ（復元、保存の失敗など）は消さない
+  });
+}
+
+/* ============ サンプル ============ */
+function loadDemo() {   // この道具そのものの説明を、版とコメントの入った例文にしている
+  const v1 = '推敲ノートについて\n\n推敲ノートは、長い文章を書き直すための道具です。\n\n「版を記録」を押すと、その時点の本文が残ります。版と版の違いは「差分」で確かめられます。\n\n気になる箇所には、コメントを残せます。';
+  const v2 = '推敲ノートの使い方\n\n推敲ノートは、日本語の長い文章を、版を重ねながら書き直すための道具です。\n\n節目ごとに「版を記録」を押すと、その時点の本文が残ります。「差分」に切り替えると、版と版の違いを文字単位で確かめられます。\n\n気になる箇所は、範囲を選んでコメントを付けると、メモを残せます。\n\n縦書きにすると、二十字詰めの原稿用紙の体裁で書けます。';
+  const cur = '推敲ノートの使い方\n\n｜推敲《すいこう》ノートは、日本語の長い文章を、版を重ねながら書き直すための道具です。この文書はサンプルです。自由に書き換えて、動きを試してください。\n\n節目ごとに「版を記録」を押すと、その時点の本文が残ります。「差分」に切り替えると、版と版の違いを文字単位で確かめられます。前の版に戻すこともできます。\n\n気になる箇所は、範囲を選んでコメントを付けると、メモを残せます。文書全体へのメモは「全体コメント」から付けます。\n\n縦書きにすると、二十字詰めの原稿用紙の体裁で書けます。ルビは、冒頭の「推敲」のように、読みを《》で囲んで書きます。仕上がりは「プレビュー」で確かめます。\n\n本文、コメント、版の記録は、一つのテキストファイルにまとめて保存します。原稿《げんこう》が外部に送られることはありません。';
+  const q1 = '文字単位', q2 = '前の版に戻すこともできます';
+  S.crlf = false;
+  loadDoc({ text: cur, versions: [
+    { id: 1, created: '2026-12-28T09:30:00+09:00', label: '初稿', text: v1 },
+    { id: 2, created: '2026-12-29T18:10:00+09:00', label: '題名を直し、縦書きの説明を追加', text: v2 }],
+    comments: [
+    { id: 'c1', kind: 'global', start: 0, end: 0, quote: '', text: 'これは全体コメントです。文書全体へのメモを残せます。済んだものは「解決」にすると、一覧から外せます。', created: '2026-12-29T18:20:00+09:00', resolved: false },
+    { id: 'c2', kind: 'anchor', start: cur.indexOf(q1), end: cur.indexOf(q1) + q1.length, quote: q1, text: 'これは箇所コメントです。一覧で押すと、本文のこの箇所へ移ります。', created: '2026-12-30T10:05:00+09:00', resolved: false },
+    { id: 'c3', kind: 'anchor', start: cur.indexOf(q2), end: cur.indexOf(q2) + q2.length, quote: q2, text: '版の一覧の「復元」から戻せます。戻す前の本文は、自動で版に残ります。', created: '2026-12-30T10:12:00+09:00', resolved: false }] }, 'サンプル.md', null);
+}
+
+/* ============ 起動 ============ */
+(function boot() {
+  place(); setFont(pref('font') || ''); setSide(pref('side') !== '0' && !narrow.matches);
+  setRefFin(pref('refFin') === '1');
+  setVert(!!pref('vert'));
+  if (/selftest|mtest|shot/.test(location.hash)) {   // 自己テスト（別ファイル）。#selftest で実行、#shot-… は画面確認用
+    const sc = document.createElement('script');
+    sc.src = 'suinote.test.js'; sc.onerror = () => { renderAll(); toast('suinote.test.js が同じフォルダに見つかりません'); };
+    return void document.body.appendChild(sc);
+  }
+  renderAll(); ta.focus();   // 開いてすぐ書き始められるように
+  registerSW();
+  (async () => {
+    const bk = await bkGet().catch(() => null);
+    lastHandle = (await kvGet('last').catch(() => null)) || null;
+    if (launched || S.dirty || S.text) return;   // 読み込みを待つあいだに書き始めていたら（ファイルを指定して起動したときも）何もしない
+    if (bk && bk.data) {   // 保存されなかった内容があれば、そちらを優先して戻す
+      loadDoc(parseDoc(bk.data), bk.name || '無題.md', lastHandle && lastHandle.name === bk.name ? lastHandle : null);
+      S.stamp = S.handle && bk.stamp || null;
+      S.dirty = true; renderHead(); toEnd();
+      // 消えない形で知らせる（いま見ているのがファイルの内容ではなく、退避してあった内容だとわかるように）
+      note('前回保存されなかった内容を復元しました。ファイルにはまだ保存されていません', false,
+        S.handle ? [['破棄して、ファイルの内容を開く', () => { if (okToDiscard('ファイルに保存されている内容を開きます')) reopenLast(true); }]] : []);
+      return;
+    }
+    if (!lastHandle) return;
+    let perm = 'prompt';
+    try { perm = await lastHandle.queryPermission({ mode: 'readwrite' }); } catch (e) {}
+    if (perm === 'granted') return reopenLast(false);   // ブラウザが許可を覚えていれば、そのまま開く
+    $('#resumeName').textContent = lastHandle.name; $('#resume').hidden = false;   // 覚えていなければ、1 クリックで開けるよう案内を出す
+  })();
+})();
+</script>
+</body>
+</html>

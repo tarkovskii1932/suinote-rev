@@ -1,0 +1,20 @@
+{
+  "id": "suinote",
+  "name": "推敲ノート",
+  "short_name": "推敲ノート",
+  "description": "日本語の長文を、版を重ねながら書き、推敲するための執筆用エディタ",
+  "lang": "ja",
+  "start_url": "suinote.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f3ec",
+  "theme_color": "#f6f3ec",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    { "action": "suinote.html", "accept": { "text/markdown": [".md"], "text/plain": [".txt"] } }
+  ]
+}
